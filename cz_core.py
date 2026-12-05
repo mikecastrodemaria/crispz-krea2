@@ -34,7 +34,7 @@ import torch
 from PIL import Image
 
 # The application's version (shown in the title; one CHANGELOG.md entry per version).
-APP_VERSION = "1.17.0"
+APP_VERSION = "1.17.1"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PREFS_PATH = os.path.join(HERE, "preferences.json")

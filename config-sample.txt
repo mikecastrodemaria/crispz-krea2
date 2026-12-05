@@ -138,7 +138,7 @@
     "checkpoints_dir": "",
     "_checkpoints_extra_dir_help": "Optional SECOND checkpoints folder, merged into the same model list (e.g. a shared drive alongside your local one). Both folders are scanned recursively: a model in a subfolder is listed as 'ZIB/model.safetensors'. Empty = only checkpoints_dir.",
     "checkpoints_extra_dir": "",
-    "_zimage_omni_model_help": "Read for family parity only: Krea 2 has no native Omni/Edit model, so a value here changes nothing. Editing on this fork goes through the community edit LoRAs instead (the Edit (references) tab, see the edit_* keys). The family CLI protocol is not wired to it: caps.supports.edit stays false and `czp edit` refuses with exit 3.",
+    "_zimage_omni_model_help": "Read for family parity only: Krea 2 has no native Omni/Edit model, so a value here changes nothing. Editing on this fork goes through the community edit LoRAs instead (the Edit (references) tab, see the edit_* keys). The family CLI protocol takes the same path: caps.supports.edit is true once an edit LoRA is on disk, and `czp edit` runs it.",
     "zimage_omni_model": "",
     "_gguf_arch_help": "Architecture accepted for .gguf checkpoints, read from the file header (general.architecture). Only matching files are listed in the checkpoint dropdown; the rest are skipped at startup with a reason, instead of failing after a long load. Known values: \"flux\" (FLUX.1 dev/schnell/Krea), \"qwen_image\", \"krea2\" (Krea 2 -- its OWN non-Flux architecture, needs ComfyUI + its own encoder/VAE, not loadable here), plus llama/gemma3/... for LLM GGUFs. A GGUF whose header cannot be read is kept (never discard a valid model on a doubt).",
     "gguf_arch": "qwen_image",
