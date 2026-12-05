@@ -2,7 +2,13 @@
 
 Separate processes on purpose: the tests manipulate the modules' GLOBAL state
 (CHECKPOINTS_DIR, FORCE_RATIO, the caches...) and would pollute one another in a single
-interpreter. No external dependency (no pytest).
+interpreter.
+
+Most files are plain scripts (`python tests/test_x.py` runs them). A file that imports
+pytest (fixtures, monkeypatch: test_edit_tab, test_krea2_edit) defines its tests without
+running them, so as a script it would pass having checked nothing: it goes through
+`python -m pytest` instead, still one process per file. pytest is needed for those only
+(the CI installs it).
 
 Usage:
     .venv/Scripts/python tools/run_tests.py            # everything
@@ -18,6 +24,15 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 TESTS = os.path.join(ROOT, "tests")
+
+
+def _needs_pytest(path):
+    """True for a pytest-style file: it imports pytest at module level."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return any(line.startswith(("import pytest", "from pytest")) for line in fh)
+    except OSError:
+        return False
 
 
 def main(argv):
@@ -38,7 +53,10 @@ def main(argv):
         # UTF-8 forced: the tests print non-ASCII labels, and a Windows console in
         # cp1252 would make the print fail rather than the test itself.
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
-        p = subprocess.run([sys.executable, os.path.join(TESTS, f)],
+        path = os.path.join(TESTS, f)
+        cmd = ([sys.executable, "-m", "pytest", "-q", path] if _needs_pytest(path)
+               else [sys.executable, path])
+        p = subprocess.run(cmd,
                            capture_output=True, text=True, encoding="utf-8",
                            errors="replace", cwd=ROOT, env=env)
         ok = p.returncode == 0

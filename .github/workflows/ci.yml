@@ -46,5 +46,8 @@ jobs:
           # import time, which takes transformers' vision classes down with it.
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt
+          # The pytest-style files (fixtures, monkeypatch) run through pytest:
+          # tools/run_tests.py picks them out. Not an app dependency.
+          pip install pytest
       - name: Run test suite
         run: python tools/run_tests.py -v

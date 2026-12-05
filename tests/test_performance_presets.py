@@ -15,8 +15,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cz_ui as U  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIRST = 'Lightning (8 steps)'
-SECOND = 'Balanced (24 steps)'
+# The Krea 2 list (the sample's): the Turbo default, then the 3-step distill preset,
+# which carries a LoRA (an 'owner/repo:file' spec fetched on first use).
+FIRST = 'Turbo (8 steps)'
+SECOND = 'Turbo 3 steps (distill LoRA)'
 
 
 def _perf(cfg):
@@ -38,6 +40,9 @@ def test_a_config_preset_list_keeps_the_apps_newer_presets():
     assert list(perf)[:2] == [FIRST, "Mine (12 steps)"], list(perf)
     assert SECOND in perf and perf[SECOND] == U._BUILT_IN_PERFORMANCE[SECOND]
     assert f"'{SECOND}'" in note and "performance_presets_merge" in note, note
+    # An appended preset keeps the LoRA the app ties to it.
+    _p, lora, _n = U._performance_from_config(old)
+    assert lora.get(SECOND) == U.DEFAULT_PERFORMANCE_LORA[SECOND], lora
     perf, note = _perf(dict(old, performance_presets_merge=False))
     assert list(perf) == [FIRST, "Mine (12 steps)"] and note is None
     perf, note = _perf({"performance_presets": {"X": ["a"]}})
