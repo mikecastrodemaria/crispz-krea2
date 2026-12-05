@@ -202,6 +202,58 @@ prompts, the Omni / FaceSwap model paths, etc.).
 - **Styles** tab (Advanced): 277 Fooocus/SDXL styles, a **search** box and a
   **thumbnail preview** gallery. Selected styles wrap your prompt and merge their
   negatives. (Sample thumbnails live in `styles/samples/`, local only.)
+- **Third-party style catalogs** (`tools/omniforge_import.py`): imports a ComfyUI style
+  pack into crispz's own systems, so the custom node is never needed. Built for
+  *OmniForge Krea2 MegaStyles* (CivitAI 2793545): 1500 style recipes become 12
+  `styles/omniforge_<family>.json` files in the picker, and its ~17.5k structured records
+  (locations, events, creatures, protagonists, villains, costumes, props, cameras,
+  palettes, weather...) become 45 `of-*.txt` wildcards. The wildcards reproduce the
+  node's own random-style modes, except reproducible per seed and replayable from the
+  sidecar:
+
+  ```
+  ... both facing one another, __of-style__, __of-palettes__, shallow depth of field
+  ```
+
+  It writes to the wildcard folder the app actually reads (`wildcards_dir`, which may
+  point at another crispz fork), not blindly to `./wildcards`. The **converted data is
+  not versioned** — that pack is `allowDerivatives=False, allowNoCredit=False`, so
+  `styles/omniforge_*.json` is gitignored (the wildcards already were) and only the
+  importer is committed. Credit the pack's author for anything you publish from it.
+
+  ```powershell
+  .venv\Scripts\python tools\omniforge_import.py --src "<unpacked pack>" --dry-run
+  ```
+
+  A **`OmniForge balanced random` preset** (`presets/`) reproduces the node's *Balanced
+  Random Families* mode: `__of-style-balanced__` is a nested wildcard that draws one of
+  the 12 families uniformly, then a style inside it, so no family drowns the others the
+  way a flat draw over 1500 does. It sets only the prompt and the negative, so model,
+  size and steps stay as they are.
+- **Style hover previews** (`tools/style_thumbs.py`): the Styles tab already shows a
+  thumbnail on hover (`build_ui()` maps each name to `styles/samples/<stem>.jpg`), but
+  that folder ships empty and an imported catalog has no upstream thumbnail pack. This
+  renders them: one FIXED subject and one FIXED seed through every style, so the preview
+  shows the style's effect and nothing else. Small and few-stepped — a preview, not a
+  render — and **incremental**, so Ctrl-C and re-run resumes.
+
+  **Set `CZ_OFFLOAD=none`.** Measured on an RTX 5090 (512px, 8 steps): ~50 s/img with the
+  default `model` offload against **~4.3 s/img** without, i.e. ~20 h versus ~1 h 50 for
+  the 1500. With `model`, the denoise loop is only ~11 s of the 50 — the rest is moving
+  the transformer across PCIe on every call. The fp8 transformer is 22.8 GB, so a 32 GB
+  card keeps it resident. On a smaller card `none` skips the auto VRAM test and spills
+  silently (50-100x slower, no error), so read the printed rate on the 2nd or 3rd image
+  before walking away.
+
+  ```powershell
+  $env:CZ_OFFLOAD="none"; .venv\Scripts\python tools\style_thumbs.py --filter "OF "
+  ```
+
+  `styles/samples/` is gitignored, so the renders stay local. Note that the thumbnail
+  stem is now sanitized (`style_sample_filename`): the legacy Fooocus rule left `:` and
+  `&` in the file name, and `:` is illegal on Windows — imported styles could never have
+  had a preview. The legacy stem is still tried first, so existing sample packs keep
+  working.
 - **Describe** (Input Image → Describe): turns an image into a prompt with an Ollama
   **vision** model (detected when the page loads, vision-only list, the last one picked
   is remembered), or with the **caption model** when Ollama is off or fails.

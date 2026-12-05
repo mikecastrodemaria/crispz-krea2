@@ -188,14 +188,35 @@ from cz_esrgan import (  # noqa: E402,F401
 )
 
 
+def style_sample_filename(name):
+    """A style's thumbnail STEM, safe on every filesystem.
+
+    The legacy rule (lower-case, spaces and dashes -> '_') cannot be used on its own:
+    imported catalogs carry ':' and '&' in their names ("OF Anime & Manga: ..."), and ':'
+    is ILLEGAL in a Windows filename -- those styles could never have a preview, whatever
+    was dropped in styles/samples/. Anything outside [a-z0-9_] collapses to '_'.
+    Shared with tools/style_thumbs.py so the writer and the reader agree on one name.
+    """
+    out = "".join(c if (c.isalnum() or c == "_") else "_" for c in (name or "").lower())
+    while "__" in out:
+        out = out.replace("__", "_")
+    return out.strip("_")
+
+
 def _style_sample(name):
-    """Path of a style's thumbnail (styles/samples/<name>.jpg) or None."""
+    """Path of a style's thumbnail (styles/samples/<stem>.{jpg,png,webp}) or None.
+    The legacy Fooocus stem is tried FIRST so existing sample packs keep working."""
     try:
-        fn = name.lower().replace(" ", "_").replace("-", "_") + ".jpg"
-        p = os.path.join(HERE, "styles", "samples", fn)
-        return p if os.path.isfile(p) else None
+        base = os.path.join(HERE, "styles", "samples")
+        legacy = (name or "").lower().replace(" ", "_").replace("-", "_")
+        for stem in (legacy, style_sample_filename(name)):
+            for ext in (".jpg", ".png", ".webp"):
+                p = os.path.join(base, stem + ext)
+                if os.path.isfile(p):
+                    return p
     except Exception:
-        return None
+        pass
+    return None
 
 
 def _filter_styles(query, selected):
