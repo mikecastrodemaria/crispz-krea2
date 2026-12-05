@@ -148,6 +148,17 @@ lora_weight_max         NEGATIVE weights are allowed and useful: the LoRA then p
                         burn or deform the image. Set lora_weight_min to 0 to forbid
                         negatives. Bad values or min >= max -> falls back to -2..2.
 lora_slots              Number of LoRA slots shown in Models > LoRA (1..10, default 3).
+edit_grounding_px       Instruction editing (cz_krea2_edit, see the README): longest side
+                        of the source image fed to Qwen3-VL for the SEMANTIC half of the
+                        edit conditioning. Default 768. The edit LoRAs trained with
+                        384-768px jitter: LOWER = the instruction lands harder, HIGHER =
+                        the likeness holds better. 0 = native resolution.
+edit_fit_mode           Instruction editing: how a source image whose aspect ratio differs
+                        from the output is fitted. "fit" (default) = resample the source to
+                        the target grid density at a centered offset -- the v1.2+/v2
+                        training-matched geometry. "crop" = center-crop to the target AR
+                        then resize (v1/v1.1 legacy). Train/infer geometry must match: a
+                        one-pixel difference here is enough to produce a band seam.
                         Each slot = a dropdown + weight; all combine at generation.
 zimage_omni_model       HF repo id OR local diffusers folder of a Z-Image Omni/Edit
                         model (with a SigLIP encoder). REQUIRED for the Reference

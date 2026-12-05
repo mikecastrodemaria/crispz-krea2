@@ -283,7 +283,7 @@ several reference images. The state of play for Krea 2:
 
 | Approach | Status for Krea 2 |
 |---|---|
-| **Omni / instruction editing** | **no pipeline** in diffusers for this family |
+| **Omni / instruction editing** | no pipeline in diffusers, but reachable through the community edit LoRAs — see below |
 | **img2img** | **no pipeline** (`Krea2Img2ImgPipeline` does not exist) |
 | **ControlNet** | **no pipeline, no model** |
 | **IP-Adapter** | **none** (an SDXL-family component) |
@@ -292,6 +292,70 @@ So on Krea 2 the only image-driven path is **Vision Mix**, which works at the *p
 level: it describes your references and merges them into one text prompt. For pixel-level
 reference, the family's other forks are the place: crispz-klein composes several
 references natively, crispz-studio / crispz-krea / crispz-qwen-edit do img2img.
+
+### Instruction editing through the community edit LoRAs *(prototype)*
+
+"Krea 2 cannot edit" is true of **diffusers**, not of the model. The community edit LoRAs
+([conradlocke/krea2-identity-edit](https://huggingface.co/conradlocke/krea2-identity-edit))
+teach it to read a source image, and `cz_krea2_edit` builds the conditioning they expect.
+`cz_pipeline.generate_edit()` is the entry point. **No UI tab yet** — this is a prototype,
+reachable from Python or through `tools/edit_smoke.py`:
+
+```
+python tools/edit_smoke.py --image source.jpg --prompt "the same woman, in a Paris cafe"
+```
+
+Loading the LoRA on the stock pipeline is **not** enough: `Krea2Pipeline.__call__` has no
+image parameter at all. The edit lives in the conditioning, which has two halves and needs
+both:
+
+- **Appearance** — the source is VAE-encoded and *prepended* to the token sequence as
+  `[ text | ref(s) | target ]`. Nothing marks those tokens: no mask, no flag, no separate
+  timestep. The only difference is the `frame` axis of the RoPE coordinates (refs at frame
+  1..N, target at frame 0). The LoRA is what learned to read frame 1 as "the reference".
+- **Semantics** — the instruction is encoded *with* the image through Qwen3-VL. The VAE
+  tokens carry appearance; this carries scene semantics ("the man on the left"). Skipping
+  it costs a lot of quality, silently.
+
+Two things made this cheap here: the RoPE frame axis already exists and was unused, and
+Krea 2's own `text_encoder` **is** a full Qwen3-VL *including the vision tower* (315 of its
+713 tensors), which the text-only path never touches. So no fork of diffusers and no extra
+weights — only the LoRA.
+
+One small dependency: Krea 2's repo ships a tokenizer but no image preprocessor, so the
+processor **config** (a few kB, no weights) is read from `Qwen/Qwen3-VL-4B-Instruct` and
+paired with Krea 2's own tokenizer. Override the source with the `KREA2_EDIT_PROCESSOR`
+environment variable (an HF repo id or a local folder) if you run offline without it cached.
+
+```python
+import cz_pipeline as P
+from PIL import Image
+P.set_loras([("krea2_identity_edit_v2.safetensors", 1.0)])   # REQUIRED
+img = P.generate_edit(Image.open("source.jpg"),
+                      "the same woman, sitting in a Paris cafe, morning light",
+                      1024, 1024, 8, seed=1234)
+```
+
+Settings worth knowing (`edit_grounding_px` / `edit_fit_mode` in `config.txt`):
+
+| Knob | What it does |
+|---|---|
+| `grounding_px` (768) | Longest side of the source fed to Qwen3-VL. Lower = the instruction lands harder, higher = the likeness holds better. Trained with 384–768px jitter. |
+| `fit_mode` (`fit`) | Source geometry. `fit` is the v1.2+/v2 training-matched path, `crop` the v1/v1.1 legacy one. |
+| `ref_positions` (`aligned`) | `aligned` pins the reference onto the output layout (how it was trained). `beside` unpins it, so a person restages more freely. `bag` is experimental. |
+
+Limits, honestly: **`ref_boost` is not supported** (the fidelity dial is an `(L, L)`
+additive attention bias, and diffusers only takes a `(B, 1, 1, L)` key-padding mask — a
+value other than `1.0` is refused rather than silently ignored). Identity Edit is **not** a
+general editor: use the general-edit LoRA for removals and recolors. Generate at **2 MP or
+less**. Loading both LoRAs at 1.0 produces noise (~0.6 each). And the V2 weights are
+**non-commercial** — check the model card before shipping anything.
+
+What "prototype" means here: `tests/test_krea2_edit.py` pins the source geometry, the RoPE
+coordinates and the whole denoise sequence against a miniature `Krea2Pipeline` (which frame
+each token sits on, references kept clean, only the target stepped, the negative grounded
+on the same image). Likeness on real weights is judged by eye — compare against the
+reference ComfyUI nodes before relying on it.
 
 ### Reference (Omni) — absent from Krea 2
 

@@ -9,10 +9,21 @@ encoder family (Qwen3-VL), hence the choice of that base.
 WHAT KREA 2 CANNOT DO (diffusers exposes NONE of these pipelines):
   - img2img  -> no Krea2Img2ImgPipeline  => refine / upscale-refine unavailable
   - inpaint  -> no Krea2InpaintPipeline  => inpaint / outpaint / reframe unavailable
-  - instruction-based editing (the Omni tab)  => unavailable
+  - instruction editing through a KREA model  => Krea ships no Qwen-Image-Edit equivalent
 Those capabilities are declared in CAPABILITIES below; cz_ui uses it to HIDE the
 corresponding tabs/controls, and get_pipe() raises UnsupportedFeature as a safety net
 (CLI, API, direct calls).
+
+INSTRUCTION EDITING is reachable all the same -- see cz_krea2_edit and generate_edit().
+"Krea 2 cannot edit" is true of DIFFUSERS, not of the model: the community edit LoRAs
+(conradlocke/krea2-identity-edit) teach it to read a reference image handed over as
+in-context tokens at RoPE frame 1, alongside an instruction encoded WITH that image
+through Qwen3-VL. Both halves must be built by hand -- loading the LoRA on the stock
+pipeline gives no image input at all. Two things make it cheap here: the RoPE frame axis
+already exists and lies unused (position_ids is (seq, 3) with axis 0 pinned to 0), and
+Krea 2's own text_encoder IS a full Qwen3-VL WITH the vision tower (315 of its 713
+tensors), which diffusers' text-only path never touches. So: no fork of diffusers and no
+extra weights -- only the LoRA.
 
 LOADING: from_pretrained on a diffusers repo/folder. Krea2Transformer2DModel has no
 upstream from_single_file -> the Civitai .safetensors (bf16 as well as FP8/INT8 'scaled',
@@ -215,6 +226,14 @@ def _lora_weight_range():
 LORA_WEIGHT_MIN, LORA_WEIGHT_MAX = _lora_weight_range()
 # The default weight has to stay inside the bounds (or the slider would be born out of range).
 LORA_WEIGHT = min(LORA_WEIGHT_MAX, max(LORA_WEIGHT_MIN, LORA_WEIGHT))
+
+# Instruction-edit defaults (cz_krea2_edit). grounding_px = the longest side of the source
+# image fed to Qwen3-VL for the semantic half of the conditioning: the edit LoRAs trained
+# with 384-768px jitter, LOWER makes the instruction land harder, HIGHER preserves the
+# likeness better. fit_mode = how a source of a different aspect ratio is fitted: 'fit' is
+# the v1.2+/v2 training-matched geometry, 'crop' the v1/v1.1 legacy one.
+EDIT_GROUNDING_PX = int(CONFIG.get("edit_grounding_px", 768) or 768)
+EDIT_FIT_MODE = str(CONFIG.get("edit_fit_mode", "fit") or "fit").strip().lower()
 # LoRAs applied AT STARTUP (e.g. Lightning 8-step). config 'default_loras' = a list of
 # names (inside LORAS_DIR) or of [name, weight] pairs. Resolved to (path, weight).
 for _spec in (CONFIG.get("default_loras") or []):
@@ -3521,6 +3540,73 @@ def generate(prompt, width, height, steps, seed, negative_prompt=""):
             break
         pipe = get_pipe("txt2img")   # reload with the downgraded offload
     _log(f"txt2img done in {time.time() - t0:.1f}s")
+    if DEVICE == "cuda":
+        _dbg(f"VRAM peak: alloc={torch.cuda.max_memory_allocated()/1024**3:.2f} Go | "
+             f"reserved={torch.cuda.max_memory_reserved()/1024**3:.2f} Go")
+    gc.collect()
+    if DEVICE == "cuda":
+        torch.cuda.empty_cache()
+    return img
+
+
+@_gpu_serial
+def generate_edit(images, prompt, width, height, steps, seed, negative_prompt="",
+                  ref_positions=None, fit_mode=None, grounding_px=None,
+                  system_prompt="", ref_boost=1.0):
+    """Krea 2 instruction editing, through the community edit LoRAs.
+
+    `images`: one source image (identity / general edit), or two as [scene, subject] --
+    the order the multi-reference workflows were trained in. The mechanism, and why the
+    LoRA alone is not enough, is documented in cz_krea2_edit.
+
+    An edit LoRA MUST be loaded (slot in Models > LoRA, or `default_loras`): without it
+    the reference tokens at RoPE frame 1 mean nothing to the model and the output is an
+    ordinary txt2img that ignores the source. We refuse rather than render that.
+    """
+    import cz_krea2_edit
+
+    _no_lora = (
+        "Instruction editing needs a Krea 2 edit LoRA loaded (identity or general, "
+        "from conradlocke/krea2-identity-edit): put it in a LoRA slot first. Without "
+        "it the model has never learned to read the reference tokens and would simply "
+        "ignore your source image.")
+    # LORAS is the REQUESTED set (set_loras); _APPLIED_LORAS only fills once the pipe is
+    # mounted (_ensure_base). Testing the request first keeps the refusal free -- no 26 GB
+    # load for nothing -- and lets `set_loras(); generate_edit()` work in a fresh process.
+    if not LORAS:
+        raise UnsupportedFeature(_no_lora)
+    if not any("edit" in os.path.basename(p).lower() for p, _w in LORAS):
+        _log("WARNING: no LoRA whose name contains 'edit' is loaded -- if none of the "
+             "active LoRAs is an edit LoRA, the source image will be ignored.")
+
+    pipe = get_pipe("txt2img")
+    # A requested LoRA can still fail to apply (missing file, unsupported format): the
+    # model would then run WITHOUT it and ignore the source. Same refusal, after the fact.
+    if not (_APPLIED_LORAS or _APPLIED_LOKRS):
+        raise UnsupportedFeature(_no_lora + " (The requested LoRA could not be applied: "
+                                 "see the log above.)")
+    w, h = round_to_multiple(int(width)), round_to_multiple(int(height))
+    imgs = images if isinstance(images, (list, tuple)) else [images]
+    fit = (fit_mode or EDIT_FIT_MODE)
+    gpx = EDIT_GROUNDING_PX if grounding_px is None else int(grounding_px)
+    _log(f"edit: {len(imgs)} ref(s), {w}x{h}, {int(steps)} steps, cfg {GUIDANCE:.1f}, "
+         f"fit={fit}, grounding={gpx}px, loras={_lora_names(_APPLIED_LORAS)}")
+    _progress(0.1, f"Editing {w}x{h} ({int(steps)} steps)...")
+    t0 = time.time()
+
+    def _cb(i, total):
+        _progress(0.1 + 0.85 * (i + 1) / max(1, total), f"Editing step {i + 1}/{total}")
+
+    _set_slicing(pipe, max(w, h))
+    img = retry_on_oom(
+        "edit",
+        cz_krea2_edit.generate_edit,
+        pipe, imgs, prompt or "", w, h, int(steps), _make_generator(seed),
+        guidance_scale=GUIDANCE, negative_prompt=negative_prompt,
+        ref_positions=ref_positions, fit_mode=fit, grounding_px=gpx,
+        system_prompt=system_prompt, ref_boost=ref_boost, callback=_cb,
+    )
+    _log(f"edit done in {time.time() - t0:.1f}s")
     if DEVICE == "cuda":
         _dbg(f"VRAM peak: alloc={torch.cuda.max_memory_allocated()/1024**3:.2f} Go | "
              f"reserved={torch.cuda.max_memory_reserved()/1024**3:.2f} Go")
