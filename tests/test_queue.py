@@ -175,8 +175,11 @@ def test_the_run_next_marker_follows_the_queue_not_the_selection():
 def test_model_state_roundtrip_keys():
     ms = cz_ui._q_model_state()
     # 'text_encoder' from the encoder selector: a replayed job keeps its own encoder.
+    # The three 'edit_*' keys from the Edit (references) tab: a queued edit keeps its
+    # preset, its reference placement and its output-size rule.
     assert set(ms) == {"base_repo", "transformer", "loras", "sampler", "schedule",
-                       "text_encoder"}
+                       "text_encoder", "edit_loras", "edit_ref_position",
+                       "edit_size_from_settings"}
 
 
 # ---------------------------------------------------- pause / stop semantics ---

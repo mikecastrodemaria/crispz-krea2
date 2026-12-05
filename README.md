@@ -3,7 +3,7 @@
 > Krea 2 txt2img studio (a Fooocus-style fork of
 > [crispz](https://github.com/mikecastrodemaria/crispz) via
 > [crispz-studio](https://github.com/mikecastrodemaria/crispz-studio)).
-> Current version: **1.16.0** — see [CHANGELOG.md](CHANGELOG.md).
+> Current version: **1.17.0** — see [CHANGELOG.md](CHANGELOG.md).
 
 ![crispz-krea2 — Krea 2 creation studio](assets/screenshot.png)
 
@@ -135,9 +135,10 @@ SwarmUI. On top of crispz's upscaler it adds:
   style names**, and the **sampler/schedule**. **Dated, unique filenames** (date +
   tag + seed + size).
 - **`config.txt`** for all defaults + the Ollama instruction strings.
-- **Reference (Omni)**: absent from Krea 2 — there is no instruction-based editing
-  pipeline for this model family, so the tab never shows. It is klein's home ground
-  (multi-reference is native there).
+- **Edit (references)**: instruction editing from a source image + a prompt, through
+  the community Krea 2 edit LoRAs (fetched on first use). Same tab as in crispz-moss.
+  Krea 2 has no native Omni pipeline; multi-reference composition stays klein's home
+  ground.
 
 Tabbed Gradio UI + scriptable CLI + persistent server (`--serve`).
 
@@ -202,6 +203,58 @@ prompts, the Omni / FaceSwap model paths, etc.).
 - **Styles** tab (Advanced): 277 Fooocus/SDXL styles, a **search** box and a
   **thumbnail preview** gallery. Selected styles wrap your prompt and merge their
   negatives. (Sample thumbnails live in `styles/samples/`, local only.)
+- **Third-party style catalogs** (`tools/omniforge_import.py`): imports a ComfyUI style
+  pack into crispz's own systems, so the custom node is never needed. Built for
+  *OmniForge Krea2 MegaStyles* (CivitAI 2793545): 1500 style recipes become 12
+  `styles/omniforge_<family>.json` files in the picker, and its ~17.5k structured records
+  (locations, events, creatures, protagonists, villains, costumes, props, cameras,
+  palettes, weather...) become 45 `of-*.txt` wildcards. The wildcards reproduce the
+  node's own random-style modes, except reproducible per seed and replayable from the
+  sidecar:
+
+  ```
+  ... both facing one another, __of-style__, __of-palettes__, shallow depth of field
+  ```
+
+  It writes to the wildcard folder the app actually reads (`wildcards_dir`, which may
+  point at another crispz fork), not blindly to `./wildcards`. The **converted data is
+  not versioned** — that pack is `allowDerivatives=False, allowNoCredit=False`, so
+  `styles/omniforge_*.json` is gitignored (the wildcards already were) and only the
+  importer is committed. Credit the pack's author for anything you publish from it.
+
+  ```powershell
+  .venv\Scripts\python tools\omniforge_import.py --src "<unpacked pack>" --dry-run
+  ```
+
+  A **`OmniForge balanced random` preset** (`presets/`) reproduces the node's *Balanced
+  Random Families* mode: `__of-style-balanced__` is a nested wildcard that draws one of
+  the 12 families uniformly, then a style inside it, so no family drowns the others the
+  way a flat draw over 1500 does. It sets only the prompt and the negative, so model,
+  size and steps stay as they are.
+- **Style hover previews** (`tools/style_thumbs.py`): the Styles tab already shows a
+  thumbnail on hover (`build_ui()` maps each name to `styles/samples/<stem>.jpg`), but
+  that folder ships empty and an imported catalog has no upstream thumbnail pack. This
+  renders them: one FIXED subject and one FIXED seed through every style, so the preview
+  shows the style's effect and nothing else. Small and few-stepped — a preview, not a
+  render — and **incremental**, so Ctrl-C and re-run resumes.
+
+  **Set `CZ_OFFLOAD=none`.** Measured on an RTX 5090 (512px, 8 steps): ~50 s/img with the
+  default `model` offload against **~4.3 s/img** without, i.e. ~20 h versus ~1 h 50 for
+  the 1500. With `model`, the denoise loop is only ~11 s of the 50 — the rest is moving
+  the transformer across PCIe on every call. The fp8 transformer is 22.8 GB, so a 32 GB
+  card keeps it resident. On a smaller card `none` skips the auto VRAM test and spills
+  silently (50-100x slower, no error), so read the printed rate on the 2nd or 3rd image
+  before walking away.
+
+  ```powershell
+  $env:CZ_OFFLOAD="none"; .venv\Scripts\python tools\style_thumbs.py --filter "OF "
+  ```
+
+  `styles/samples/` is gitignored, so the renders stay local. Note that the thumbnail
+  stem is now sanitized (`style_sample_filename`): the legacy Fooocus rule left `:` and
+  `&` in the file name, and `:` is illegal on Windows — imported styles could never have
+  had a preview. The legacy stem is still tried first, so existing sample packs keep
+  working.
 - **Describe** (Input Image → Describe): turns an image into a prompt with an Ollama
   **vision** model (detected when the page loads, vision-only list, the last one picked
   is remembered), or with the **caption model** when Ollama is off or fails.
@@ -264,9 +317,13 @@ prompts, the Omni / FaceSwap model paths, etc.).
 ## Using a reference image (multi-reference status)
 
 **Not available on Krea 2 — img2img.** There is no `Krea2Img2ImgPipeline` in
-diffusers, so a reference image cannot guide the diffusion here: the Upscale tab
-enlarges with ESRGAN only. For a true img2img, use crispz-studio, crispz-krea or
-crispz-qwen-edit; for multi-reference, crispz-klein.
+diffusers, so a reference image cannot guide the diffusion by denoise strength: the
+Upscale tab enlarges with ESRGAN only. For a true img2img, use crispz-studio,
+crispz-krea or crispz-qwen-edit; for multi-reference, crispz-klein.
+
+**Available now — Edit (references).** Input Image → **Edit (references)** tab: one
+source image + an instruction, through a community edit LoRA. See
+[the section below](#edit-references--instruction-editing-through-the-community-edit-loras).
 
 **Available now — Vision Mix.** Input Image → **Vision Mix** tab: drop up to 4
 references, then either *"Vision Mix → prompt"* (fills the prompt) or
@@ -283,24 +340,136 @@ several reference images. The state of play for Krea 2:
 
 | Approach | Status for Krea 2 |
 |---|---|
-| **Omni / instruction editing** | **no pipeline** in diffusers for this family |
+| **Omni / instruction editing** | no pipeline in diffusers, but reachable through the community edit LoRAs — see below |
 | **img2img** | **no pipeline** (`Krea2Img2ImgPipeline` does not exist) |
 | **ControlNet** | **no pipeline, no model** |
 | **IP-Adapter** | **none** (an SDXL-family component) |
 
-So on Krea 2 the only image-driven path is **Vision Mix**, which works at the *prompt*
-level: it describes your references and merges them into one text prompt. For pixel-level
-reference, the family's other forks are the place: crispz-klein composes several
-references natively, crispz-studio / crispz-krea / crispz-qwen-edit do img2img.
+So Krea 2 has two image-driven paths: **Edit (references)**, which reads the pixels of
+one source image (two at most), and **Vision Mix**, which works at the *prompt* level: it
+describes your references and merges them into one text prompt. For anything else, the
+family's other forks are the place: crispz-klein composes several references natively,
+crispz-studio / crispz-krea / crispz-qwen-edit do img2img.
 
-### Reference (Omni) — absent from Krea 2
+### Edit (references) — instruction editing through the community edit LoRAs
 
-The **Reference (Omni)** tab never shows on this fork: instruction-based editing has no
-pipeline for Krea 2, so there is nothing to point a model at. The `zimage_omni_model`
-config key and the handlers are still there because the five apps share this code — set
-on Krea 2, they change nothing. Multi-reference editing is crispz-klein's ground.
+"Krea 2 cannot edit" is true of **diffusers**, not of the model. The community edit LoRAs
+([conradlocke/krea2-identity-edit](https://huggingface.co/conradlocke/krea2-identity-edit))
+teach it to read a source image, and `cz_krea2_edit` builds the conditioning they expect.
 
-When it runs, it runs like txt2img: **Image number** makes a batch (each image with
+![Edit (references): the source, an aligned edit, a beside edit, and the next txt2img](assets/edit_references.jpg)
+
+*Left to right: the source in Ref 1; "Change her jacket to a bright red leather jacket."
+with the reference **aligned** (pose and framing kept); "The same woman sitting on a park
+bench, full body shot." with the reference **beside** (identity kept, pose free); and the
+txt2img that followed, with the edit LoRA swapped back out. Identity edit v2, Turbo fp8,
+8 steps, guidance 0, 832x1216.*
+
+**In the UI.** Tick **Input Image**, open the **Edit (references)** tab (the same tab as
+in crispz-moss):
+
+1. Drop the image to edit in **Ref 1**. **Ref 2** is optional: a subject to place into the
+   scene of Ref 1.
+2. Write the instruction in the main prompt: describe the result, in English
+   (*"Change her jacket to a red leather jacket"*, *"The same woman sitting on a park
+   bench, full body shot"*).
+3. Click **Edit (Ref 1 + prompt -> image)**. The main **Generate** button does the same
+   when *Input mode* is on *Edit (references)*.
+
+| Control | What it does |
+|---|---|
+| **Edit LoRA presets** | *Identity edit v2* (the same person in a new pose, outfit or place) or *General edit v2* (add, remove, recolor, relight, restyle). `✓` = on disk, `⬇` = downloaded from Hugging Face on the first selection (about 1.8 GB each, into `<loras_dir>/_hf-edit`; a copy already in your LoRA library is used where it is). On *None*, the edit LoRA of your own LoRA slots is used when there is one, otherwise *Identity edit v2*: an edit never runs without an edit LoRA. |
+| **Edit LoRA weight** | The preset's weight (1.0 advised). |
+| **Use example prompt** | Puts the preset's example instruction in the prompt. |
+| **Reference placement** | *Aligned*: the source sits on the output's own grid, so the pose and the framing are kept (change a detail, an outfit, a background). *Beside*: the identity is kept, the pose and the framing are free. With two references the layout is fixed (Ref 1 aligned, Ref 2 beside). Remembered. |
+| **Output size from Settings** | Off: the result takes Ref 1's ratio, at Ref 1's size capped to `edit_max_edge` (1280 px) on its longest side. On: the Width / Height of Settings. Remembered. |
+| **Check edit LoRA availability** | Says which presets are on disk, without downloading anything. |
+
+The edit LoRA is applied **for the edit only**, on top of your LoRA slots: the next
+txt2img swaps it back out (PEFT hot-swap, no model reload). Steps and guidance come from
+Settings: 8 steps and guidance 0 on a Turbo checkpoint; a guidance above 0 makes the
+negative prompt count and costs about 3x the time. **Image number**, **Upscale after
+generate** (ESRGAN), the job queue and the metadata work as in txt2img (`mode: edit`, the
+references and the placement are recorded). The whole picture is redrawn: small texts and
+fine detail of the source can change. Measured on a 32 GB card with the Turbo fp8
+checkpoint at 832x1216: 17 to 21 GB of VRAM at peak with one reference, 25 GB with two,
+about 28 s per edit (the first one of a session takes longer: it loads the LoRA and the
+vision tower).
+
+The presets can be extended or trimmed in `config.txt` (`edit_loras`, `edit_loras_dir`).
+Not covered: the family CLI protocol (`czp edit`, `caps.supports.edit`) still answers
+"not supported" on this fork.
+
+**From Python or the command line.** `cz_pipeline.generate_edit()` is the low-level entry
+point (the tab goes through `cz_pipeline.generate_omni()`, which adds the LoRA handling
+and the output-size rule), and `tools/edit_smoke.py` wraps it:
+
+```
+python tools/edit_smoke.py --image source.jpg --prompt "the same woman, in a Paris cafe"
+```
+
+Loading the LoRA on the stock pipeline is **not** enough: `Krea2Pipeline.__call__` has no
+image parameter at all. The edit lives in the conditioning, which has two halves and needs
+both:
+
+- **Appearance** — the source is VAE-encoded and *prepended* to the token sequence as
+  `[ text | ref(s) | target ]`. Nothing marks those tokens: no mask, no flag, no separate
+  timestep. The only difference is the `frame` axis of the RoPE coordinates (refs at frame
+  1..N, target at frame 0). The LoRA is what learned to read frame 1 as "the reference".
+- **Semantics** — the instruction is encoded *with* the image through Qwen3-VL. The VAE
+  tokens carry appearance; this carries scene semantics ("the man on the left"). Skipping
+  it costs a lot of quality, silently.
+
+Two things made this cheap here: the RoPE frame axis already exists and was unused, and
+Krea 2's own `text_encoder` **is** a full Qwen3-VL *including the vision tower* (315 of its
+713 tensors), which the text-only path never touches. So no fork of diffusers and no extra
+weights — only the LoRA.
+
+One small dependency: Krea 2's repo ships a tokenizer but no image preprocessor, so the
+processor **config** (a few kB, no weights) is read from `Qwen/Qwen3-VL-4B-Instruct` and
+paired with Krea 2's own tokenizer. Override the source with the `KREA2_EDIT_PROCESSOR`
+environment variable (an HF repo id or a local folder) if you run offline without it cached.
+
+```python
+import cz_pipeline as P
+from PIL import Image
+P.set_loras([("krea2_identity_edit_v2.safetensors", 1.0)])   # REQUIRED
+img = P.generate_edit(Image.open("source.jpg"),
+                      "the same woman, sitting in a Paris cafe, morning light",
+                      1024, 1024, 8, seed=1234)
+```
+
+Settings worth knowing (`edit_grounding_px` / `edit_fit_mode` in `config.txt`):
+
+| Knob | What it does |
+|---|---|
+| `grounding_px` (768) | Longest side of the source fed to Qwen3-VL. Lower = the instruction lands harder, higher = the likeness holds better. Trained with 384–768px jitter. |
+| `fit_mode` (`fit`) | Source geometry. `fit` is the v1.2+/v2 training-matched path, `crop` the v1/v1.1 legacy one. |
+| `ref_positions` (`aligned`) | `aligned` pins the reference onto the output layout (how it was trained). `beside` unpins it, so a person restages more freely. `bag` is experimental. |
+
+Limits, honestly: **`ref_boost` is not supported** (the fidelity dial is an `(L, L)`
+additive attention bias, and diffusers only takes a `(B, 1, 1, L)` key-padding mask — a
+value other than `1.0` is refused rather than silently ignored). Identity Edit is **not** a
+general editor: use the general-edit LoRA for removals and recolors. Generate at **2 MP or
+less**. Loading both LoRAs at 1.0 produces noise (~0.6 each). And the V2 weights are
+**non-commercial** — check the model card before shipping anything.
+
+How far this is verified: `tests/test_krea2_edit.py` pins the source geometry, the RoPE
+coordinates and the whole denoise sequence against a miniature `Krea2Pipeline` (which frame
+each token sits on, references kept clean, only the target stepped, the negative grounded
+on the same image), and `tests/test_edit_tab.py` pins the tab's side (the presets, the
+LoRA applied for the edit only, the output size, the queue snapshot). Likeness on real
+weights is judged by eye — it was not compared against the reference ComfyUI nodes.
+
+### Reference (Omni) — replaced by Edit (references) on Krea 2
+
+The family's **Reference (Omni)** tab points a native Omni/Edit model at up to four
+references. Krea 2 has no such model, so on this fork the same tab shows as
+**Edit (references)** and runs the edit LoRAs described above. The `zimage_omni_model`
+config key is still there because the apps share this code — set on Krea 2, it changes
+nothing. Multi-reference composition is crispz-klein's ground.
+
+It runs like txt2img: **Image number** makes a batch (each image with
 seed + i, variants and wildcards drawn per image), **Upscale after generate** chains
 each image through ESRGAN + refine, and the face / hand **detailer** runs on the final
 image.
@@ -502,8 +671,9 @@ you set `faceswap_model_url`.
 
 ## Try-on and casting: Reference (Omni) + face swap
 
-Krea 2 has no edit pipeline, so the **Reference (Omni)** tab never shows here: dressing
-a person with a garment from a product shot, or changing a head, is done in
+Krea 2 has no multi-reference pipeline: the **Edit (references)** tab reads one source
+image (two at most), so dressing a person with a garment from a product shot, or
+changing a head, is done in
 crispz-klein ([Try-on and casting](https://github.com/mikecastrodemaria/crispz-klein#try-on-and-casting-reference-omni--face-swap)). The face swap works here on its own,
 on txt2img renders: turn the face **detailer off**, turn **Apply face swap to result**
 on, and the face of the source image replaces every face of the render.

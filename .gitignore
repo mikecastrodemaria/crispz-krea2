@@ -1,6 +1,8 @@
 # --- Claude Code / local tools ---
 .claude/
 CLAUDE.local.md
+CLAUDE.md
+FORK-*-CLAUDE.md
 *.local.json
 settings.local.json
 
@@ -65,10 +67,19 @@ output/
 *.tsv
 
 # --- Local test images (experiments, not versioned) ---
-tests/
+# The rule used to be "tests/" and swallowed new test files (2026-11-07: a test written
+# for the presets never reached the repo). The Python files are versioned, the images not.
+tests/*
+!tests/*.py
 
 # --- Style thumbnails (Fooocus samples, local, ~8 MB, not versioned) ---
 styles/samples/
+
+# --- Styles imported from third-party catalogs by tools/omniforge_import.py.
+#     OmniForge Krea2 MegaStyles (CivitAI 2793545) is allowDerivatives=False, so the
+#     CONVERTED data stays local; only the importer itself is versioned. The matching
+#     wildcards are already covered by the wildcards/*.txt rule above. ---
+styles/omniforge_*.json
 
 # --- OS / editors ---
 .DS_Store
