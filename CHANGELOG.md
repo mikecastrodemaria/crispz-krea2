@@ -4,7 +4,7 @@ All notable changes to crispz-krea2. One versioned entry per feature.
 The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browser tab title.
 
 
-## Unreleased
+## 1.17.1 — 2026-12-05 — `czp edit`: the CLI protocol runs the Edit (references) path
 
 - **`czp edit` and refs in the family CLI protocol** (2026-12-05): the protocol's `edit`
   op, and `refs` on `gen`, now run the Edit (references) tab's path instead of answering
