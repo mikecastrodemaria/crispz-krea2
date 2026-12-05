@@ -397,8 +397,8 @@ about 28 s per edit (the first one of a session takes longer: it loads the LoRA 
 vision tower).
 
 The presets can be extended or trimmed in `config.txt` (`edit_loras`, `edit_loras_dir`).
-Not covered: the family CLI protocol (`czp edit`, `caps.supports.edit`) still answers
-"not supported" on this fork.
+The same path serves the family CLI protocol: `czp edit` (see below) and
+`caps.supports.edit`.
 
 **From Python or the command line.** `cz_pipeline.generate_edit()` is the low-level entry
 point (the tab goes through `cz_pipeline.generate_omni()`, which adds the LoRA handling
@@ -1540,8 +1540,8 @@ one (hidden `cli_caps`/`cli_gen` endpoints - the app's queue serializes the
 GPU and the model stays warm) and only loads the pipeline itself when no
 instance answers (night batch; `--local`/`--remote URL` force a route).
 Ops: `gen`, `upscale` (`input` + `factor`/`denoise`; **`factor` 1 = pure img2img
-variation, no ESRGAN stage**), `edit` (image + instruction; needs an edit
-model - see `caps.supports.edit`), `inpaint` (image + mask + local
+variation, no ESRGAN stage**), `edit` (image + instruction, through the Krea 2 edit LoRAs
+of the Edit (references) tab - see below), `inpaint` (image + mask + local
 prompt: only the white area is redrawn). Krea 2 has neither an
 img2img nor an inpaint pipeline: `inpaint`, and `upscale` with `factor` 1, are
 refused with exit 3 (`caps.supports.inpaint` / `.img2img`), never faked.
@@ -1556,3 +1556,31 @@ reason, never as a usage dump on stderr - `caps.ops` lists the ops this build
 implements, `caps.supports` what its engine can actually do.
 Config `cli_protocol.instance_url`. Contract + client reference:
 the comics2crispz repo (`docs/CLI_PROTOCOL.md`).
+
+**`czp edit`** runs the Edit (references) tab's path:
+
+```json
+{"protocol": 1, "op": "edit", "input": "panel.png",
+ "prompt": "Change the background to a snowy mountain landscape.",
+ "loras": ["General edit v2"], "seed": 1234, "steps": 8}
+```
+
+- `input` is the image to edit, `prompt` the instruction. An optional `refs[0]` is a
+  subject to place into it (Identity preset); at most 2 images in all
+  (`caps.supports.max_refs`), extras are cut with a warning.
+- `loras` may name an edit preset listed by `caps.edit_loras` (`"Identity edit v2"`,
+  `"General edit v2:0.9"`); a bare name takes the preset's advised weight, and without
+  one the default preset is applied. Other entries are ordinary LoRAs stacked under it.
+  The edit LoRA lives for that call only: the Edit tab's own preset is put back.
+- Without `width` **and** `height` the output takes the input's size (capped by
+  `edit_max_edge`, never upscaled); with both, the edit renders at that size.
+- Editing is **available once an edit LoRA is on disk** (`caps.supports.edit`,
+  `caps.edit_loras[].downloaded`): pick a preset once in the Edit (references) tab, or
+  drop the file in `loras/`. Without one, `edit` is refused with exit 3 and `refs` on a
+  `gen` are dropped with a warning - a protocol call never starts a download on its own,
+  and never returns a brand new image in place of an edit.
+- A `gen` spec with `refs` takes the same route (the prompt is then the instruction).
+
+Measured: one edit at 1024x1024, 8 steps, cold `--local` start on an RTX 5090 = 143 s
+(66 s of model load, 69 s for the first edit); against a running instance the edit alone
+is about 28 s.

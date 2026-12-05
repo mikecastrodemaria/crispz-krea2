@@ -88,44 +88,40 @@ def test_validate_spec_bad_values_are_code_2():
 
 # ------------------------------------------------------------------ refs v2 ---
 @contextlib.contextmanager
-def _omni_config(value="some/omni-model"):
-    from cz_core import CONFIG
-    old = CONFIG.get("zimage_omni_model")
-    CONFIG["zimage_omni_model"] = value
+def _omni_config(value="edit-lora-on-disk"):
+    """crispz-krea2: refs / edit are available when an edit LoRA of the registry is on
+    disk (cz_edit_loras.edit_ready), not through a config key. A truthy value simulates
+    the LoRA present, "" its absence."""
+    import cz_edit_loras
+    old = cz_edit_loras.edit_ready
+    cz_edit_loras.edit_ready = lambda index=None: bool(value)
     try:
         yield
     finally:
-        if old is None:
-            CONFIG.pop("zimage_omni_model", None)
-        else:
-            CONFIG["zimage_omni_model"] = old
+        cz_edit_loras.edit_ready = old
 
 
-def test_caps_refs_follow_omni_support_and_config():
-    # Families with no omni pipeline (krea/krea2): refs=False WHATEVER the
-    # config says - never promise a capability whose loading would raise.
-    if not cp.OMNI_SUPPORTED:
-        with _omni_config():
-            assert cp.caps_dict()["supports"]["refs"] is False
-        return
-    # Empty config -> falls back to the family default (qwen-edit has one)
+def test_caps_refs_follow_the_edit_lora_on_disk():
     with _omni_config(""):
-        assert cp.caps_dict()["supports"]["refs"] == bool(cp.OMNI_DEFAULT)
+        sup = cp.caps_dict()["supports"]
+        assert sup["refs"] is False and sup["edit"] is False
     with _omni_config():
         caps = cp.caps_dict()
         assert caps["supports"]["refs"] is True
-        assert caps["supports"]["max_refs"] == cp.MAX_REFS
+        assert caps["supports"]["edit"] is True
+        assert caps["supports"]["max_refs"] == cp.MAX_REFS == 2
+    # the presets are listed whether downloaded or not
+    names = [e["name"] for e in caps["edit_loras"]]
+    assert "Identity edit v2" in names and caps["supports"]["edit_presets"] is True
+    assert all("downloaded" in e and "inputs" in e for e in caps["edit_loras"])
 
 
 def test_validate_refs_dropped_with_warning_when_unavailable():
-    if cp.OMNI_SUPPORTED and cp.OMNI_DEFAULT:
-        return                       # omni there by default: nothing to drop
-    ctx = _omni_config() if not cp.OMNI_SUPPORTED else _omni_config("")
-    with ctx:
+    with _omni_config(""):
         spec, warnings = cp.validate_spec(
             {"protocol": 1, "prompt": "x", "refs": ["a.png"]})
     assert spec["refs"] == []
-    assert any("no omni model" in w for w in warnings)
+    assert any("edit LoRA" in w for w in warnings)
 
 
 def test_validate_refs_missing_file_is_code_2():

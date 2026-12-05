@@ -28,11 +28,19 @@ are extracted at validation time and merged into spec.loras (explicit entries
 win on duplicates), so style/character LoRAs travel INSIDE panel texts too.
 
 refs (v2): spec.refs = LOCAL image paths (the protocol is machine-local).
-When an Omni model is configured (zimage_omni_model), generation goes through
-generate_omni (multi-reference, character consistency); otherwise refs are
-dropped WITH a warning and supports.refs announces it upfront. A ref missing
-on disk is an error (code 2), never a silently degraded generation. At most
-4 refs (Omni UI limit), extras are cut with a warning.
+Krea 2 edits from references through the community edit LoRAs (cz_edit_loras,
+the Edit (references) tab's own path): once one of them is on disk, a spec
+with refs goes through generate_omni; otherwise refs are dropped WITH a
+warning and supports.refs announces it upfront. A ref missing on disk is an
+error (code 2), never a silently degraded generation. At most 2 refs (the edit
+LoRAs were trained with one image, or two as scene + subject), extras are cut
+with a warning.
+
+edit: spec.input = the image to edit, spec.prompt = the instruction, and an
+optional spec.refs[0] = the subject to place into it. spec.loras may name an
+edit preset of caps.edit_loras ("Identity edit v2", "General edit v2:0.9");
+without one the default preset is applied. The edit LoRA lives for that call
+only. Without width AND height the output takes the input's own size.
 """
 
 import os
@@ -43,7 +51,7 @@ import argparse
 import re
 import urllib.request
 
-from cz_core import CONFIG, APP_VERSION
+from cz_core import CONFIG, APP_VERSION, _log
 from prompt_variants import has_variants
 
 PROTOCOL = 1
@@ -71,27 +79,44 @@ SPEC_FIELDS = ("protocol", "op", "prompt", "negative", "width", "height",
 
 _DEF_URL = "http://127.0.0.1:7860"
 
-MAX_REFS = 4                      # Omni pipeline limit (same as the UI)
+MAX_REFS = 2                      # the edit LoRAs: one image, or scene + subject
 
 # Whether this model family has a multi-reference/omni pipeline AT ALL.
 # crispz-krea / crispz-krea2 hard-set this to False (their _load_omni raises:
 # no instruction-edit model exists for Krea) - config can never turn refs on
 # there, and caps must say so instead of promising a capability that raises.
-OMNI_SUPPORTED = False   # no instruction-edit/omni pipeline for this model family
-                         # (_load_omni raises) - config can never turn refs on here
+# crispz-krea2: Krea 2 has no edit pipeline, but the base one edits through the
+# community edit LoRAs (cz_krea2_edit builds their conditioning): supported by the
+# family, AVAILABLE once one of those LoRAs is on disk (cz_edit_loras.edit_ready).
+OMNI_SUPPORTED = True
 # Default omni repo when the family ships one out of the box
 # (crispz-qwen-edit: Qwen-Image-Edit). Empty = config/env must set it.
 OMNI_DEFAULT = ""
 
 
 def _omni_configured():
-    """Is an Omni model (multi-reference) available? CONFIG/env only - same
-    rule as cz_pipeline.OMNI_MODEL, without importing the pipeline (caps must
-    stay light)."""
+    """Reference editing is available when a Krea 2 edit LoRA of the registry is on
+    disk (the base weights alone ignore the source image). No config key: the Edit
+    tab downloads the preset on its first use. Disk listing only - caps stay light."""
     if not OMNI_SUPPORTED:
         return False
-    return bool((os.environ.get("ZIMAGE_OMNI_MODEL")
-                 or CONFIG.get("zimage_omni_model") or OMNI_DEFAULT).strip())
+    try:
+        import cz_edit_loras
+        return bool(cz_edit_loras.edit_ready())
+    except Exception as e:
+        _log(f"edit LoRA lookup failed: {e}")
+        return False
+
+
+def _edit_lora_catalog():
+    """The edit presets, for caps: [{name, repo, inputs, downloaded, ...}]. Nothing is
+    downloaded here."""
+    try:
+        import cz_edit_loras
+        return cz_edit_loras.catalog()
+    except Exception as e:
+        _log(f"edit LoRA catalog unavailable: {e}")
+        return []
 
 
 def instance_url():
@@ -174,8 +199,8 @@ def _hands_available():
 
 def caps_dict():
     """This tool's capabilities. Light: config + disk listing, no model
-    loaded. supports.refs = an Omni model is configured (multi-reference
-    generation will actually work); supports.faces = the instance can serve
+    loaded. supports.refs / .edit = an edit LoRA is on disk (editing from
+    references will actually work); supports.faces = the instance can serve
     face detection (cli_faces endpoint). models/loras = the files this tool
     can use (its own dirs - callers never configure model paths);
     model_loaded = what THIS process has active (instance side)."""
@@ -188,11 +213,15 @@ def caps_dict():
                          "detail_faces": _faces_available(),
                          "detail_hands": _hands_available(),
                          "edit": _omni_configured(),
+                         "edit_presets": bool(_edit_lora_catalog()),
                          "inpaint": FAMILY_CAPS["inpaint"],
                          "img2img": FAMILY_CAPS["img2img"]},
             "model_loaded": _model_loaded(),
             "models": _list_model_files("checkpoints"),
-            "loras": _list_model_files("loras")}
+            "loras": _list_model_files("loras"),
+            # Edit presets (HF LoRAs): a caller puts their `name` in spec.loras
+            # on the edit op. `inputs` = 2 -> input + 1 subject (spec.refs).
+            "edit_loras": _edit_lora_catalog()}
 
 
 # ----------------------------------------------------------------------------
@@ -273,13 +302,16 @@ def validate_spec(spec, op="gen"):
     warnings = [f"unknown field '{k}' ignored" for k in spec
                 if k not in SPEC_FIELDS]
     out = {"protocol": PROTOCOL, "op": op}
+    # The size the caller ASKED FOR (width AND height in the spec): the edit route
+    # then renders at it instead of keeping the input image's own size.
+    out["size_explicit"] = bool(spec.get("width") and spec.get("height"))
     out["prompt"] = str(spec.get("prompt") or "").strip()
     if op == "gen" and not out["prompt"]:
         raise SpecError("empty 'prompt'")
     if op == "edit":
-        # edit = image + INSTRUCTION -> image, through the tool's omni/edit
-        # pipeline (Qwen-Image-Edit, Z-Image Omni). Without that model: a flat
-        # refusal (code 3) - never a BRAND NEW image quietly made instead.
+        # edit = image + INSTRUCTION -> image, through the Krea 2 edit LoRAs.
+        # Without one on disk: a flat refusal (code 3) - never a BRAND NEW image
+        # quietly made instead.
         if not out["prompt"]:
             raise SpecError("edit requires 'prompt' (the edit instruction)")
         inp = str(spec.get("input") or "").strip()
@@ -288,11 +320,16 @@ def validate_spec(spec, op="gen"):
         if not os.path.isfile(inp):
             raise SpecError(f"input not found on disk: {inp}")
         if not _omni_configured():
-            raise SpecError(f"edit not supported by {TOOL}: no edit/omni "
-                            f"model configured (zimage_omni_model)", code=3)
+            raise SpecError(f"edit not available on {TOOL}: no Krea 2 edit LoRA "
+                            f"on disk (pick a preset once in the Edit (references) "
+                            f"tab, it is downloaded; or put "
+                            f"krea2_identity_edit_v2.safetensors in loras/)", code=3)
         out["input"] = inp
         spec = dict(spec)
-        spec["refs"] = [inp]
+        # input first (the image being edited), then the caller's own refs: with
+        # the Identity preset a second image is the subject placed into the first.
+        spec["refs"] = [inp] + [str(r) for r in (spec.get("refs") or [])
+                                if str(r).strip() and str(r) != inp]
         if not spec.get("width") or not spec.get("height"):
             # default size = the image's own (aligned to 32, clamped)
             try:
@@ -381,13 +418,13 @@ def validate_spec(spec, op="gen"):
         warnings.append("'guidance' not applied (v1: instance settings win)")
     refs = [str(r) for r in (spec.get("refs") or []) if str(r).strip()]
     if refs and not _omni_configured():
-        warnings.append(f"{len(refs)} ref(s) ignored: no omni model "
-                        f"configured (set zimage_omni_model) - character "
-                        f"consistency by refs is OFF")
+        warnings.append(f"{len(refs)} ref(s) ignored: Krea 2 edits from references "
+                        f"through an edit LoRA and none is on disk (Edit (references) "
+                        f"tab, pick a preset) - consistency by refs is OFF")
         refs = []
     if len(refs) > MAX_REFS:
         warnings.append(f"{len(refs)} refs, keeping the first {MAX_REFS} "
-                        f"(omni pipeline limit)")
+                        f"(edit LoRA limit: image + subject)")
         refs = refs[:MAX_REFS]
     for r in refs:
         if not os.path.isfile(r):
@@ -422,6 +459,40 @@ def validate_spec(spec, op="gen"):
 # ----------------------------------------------------------------------------
 # Local execution (heavy imports HERE only)
 # ----------------------------------------------------------------------------
+def _edit_preset(name):
+    """(preset name, advised weight) when `name` is an edit preset of the registry
+    (its label or its adapter name), else None."""
+    try:
+        import cz_edit_loras
+        n = cz_edit_loras.strip_label(str(name))
+        s = cz_edit_loras.spec(n)
+        if s is None:
+            return None
+        return (cz_edit_loras.canonical_name(n) or n, float(s.get("weight", 1.0)))
+    except Exception as e:
+        _log(f"edit preset lookup failed: {e}")
+        return None
+
+
+def _default_edit_slots():
+    """The edit LoRA of a spec that names none: [] hands the choice to the pipeline
+    (the default preset), unless that one is absent while another preset is on disk -
+    then that one, so a protocol call never starts a download by itself."""
+    try:
+        import cz_edit_loras
+        names = cz_edit_loras.names()
+        default = cz_edit_loras.default_preset()
+        if default and cz_edit_loras.is_downloaded(default):
+            return []
+        for n in names:
+            if cz_edit_loras.is_downloaded(n):
+                s = cz_edit_loras.spec(n) or {}
+                return [(n, float(s.get("weight", 1.0)))]
+    except Exception as e:
+        _log(f"edit preset lookup failed: {e}")
+    return []
+
+
 def run_gen(spec, warnings=None, route="local"):
     """Generate ONE image from a VALIDATED spec. Loads the pipeline when
     needed (cold path) - never call this while an instance is rendering on
@@ -447,17 +518,29 @@ def run_gen(spec, warnings=None, route="local"):
     if not spec["prompt"]:
         raise SpecError("prompt contained only <lora:...> tags - describe "
                         "the image too")
-    slots = []
+    refs = spec.get("refs") or []
+    slots, edit_slots = [], []
     for s in spec.get("loras") or []:
         head, _, tail = str(s).rpartition(":")
         try:
-            slots.append((head, float(tail)))
+            name, weight = head, float(tail)
         except ValueError:
-            slots.append((str(s), cz_pipeline.LORA_WEIGHT))
+            name, weight = str(s), None
+        preset = _edit_preset(name) if refs else None
+        if preset is not None:
+            # an edit preset: its advised weight unless the spec gives one
+            edit_slots.append((preset[0], preset[1] if weight is None else weight))
+        else:
+            slots.append((name, cz_pipeline.LORA_WEIGHT if weight is None else weight))
     if slots:
         cz_pipeline.set_loras(slots)
     steps = spec.get("steps") or int(CONFIG.get("default_gen_steps", 8))
-    refs = spec.get("refs") or []
+    # Edit route: the preset named by the spec (or the default one) is the edit
+    # LoRA of THIS call; the Edit tab's own choice is put back afterwards.
+    has_edit_set = hasattr(cz_pipeline, "set_edit_loras")
+    saved_edit = list(getattr(cz_pipeline, "EDIT_LORAS", [])) if has_edit_set else None
+    if refs and has_edit_set:
+        cz_pipeline.set_edit_loras(edit_slots or _default_edit_slots())
     if refs:
         # Omni route (multi-reference): refs were already validated by
         # validate_spec (files exist, omni configured).
@@ -465,10 +548,15 @@ def run_gen(spec, warnings=None, route="local"):
         t_o = time.time()
         imgs = [Image.open(r) for r in refs]
         try:
+            # kwarg only when asked for: generate_omni's family signature stays
+            # valid otherwise.
+            extra = {"honor_size": True} if spec.get("size_explicit") else {}
             img = cz_pipeline.generate_omni(
                 imgs, spec["prompt"], spec.get("negative", ""),
-                spec["width"], spec["height"], steps, seed_used)
+                spec["width"], spec["height"], steps, seed_used, **extra)
         finally:
+            if has_edit_set:
+                cz_pipeline.EDIT_LORAS = saved_edit
             for im in imgs:
                 try:
                     im.close()

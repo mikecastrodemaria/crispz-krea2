@@ -4,6 +4,18 @@ All notable changes to crispz-krea2. One versioned entry per feature.
 The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browser tab title.
 
 
+## Unreleased
+
+- **`czp edit` and refs in the family CLI protocol** (2026-12-05): the protocol's `edit`
+  op, and `refs` on `gen`, now run the Edit (references) tab's path instead of answering
+  "not supported". `spec.input` + an instruction, an optional second image as the subject
+  (`max_refs` 2), an edit preset named in `spec.loras` (`caps.edit_loras` lists them, with
+  `downloaded`), applied for that call only. `caps.supports.edit` / `.refs` are true once
+  an edit LoRA is on disk; without one `edit` is refused with exit 3, and a protocol call
+  never starts a download. A spec carrying `width` and `height` renders at that size
+  (`generate_omni(honor_size=True)`), otherwise at the input's own. Checked with the real
+  weights (`czp edit --local`, General edit v2, 1024x1024).
+
 ## 1.17.0 — 2026-12-05 — Release: Edit (references) tab, Civitai single-file checkpoints, LoRA robustness, text-encoder swap
 
 Consolidates everything since **1.16.0** (50 entries, details in the sections below).

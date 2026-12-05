@@ -3612,14 +3612,16 @@ def _edit_lora_set():
 
 
 @_gpu_serial
-def generate_omni(refs, prompt, negative, width, height, steps, seed):
+def generate_omni(refs, prompt, negative, width, height, steps, seed, honor_size=False):
     """The Edit (references) tab: edits Ref 1 (and optionally places the subject of Ref 2
     into it) according to the instruction prompt. Keeps the family's signature (cz_ui).
 
     Krea 2 has no edit pipeline: this goes through generate_edit (cz_krea2_edit) with an
     edit LoRA applied HOT for the edit only -- the LoRA slots are restored afterwards, so
     the next txt2img swaps the edit LoRA back out (PEFT hot-swap, no model reload).
-    The output takes Ref 1's ratio unless EDIT_SIZE_FROM_SETTINGS (edit_output_size)."""
+    The output takes Ref 1's ratio unless EDIT_SIZE_FROM_SETTINGS (edit_output_size);
+    honor_size=True renders at width x height whatever that setting (the CLI protocol,
+    when the spec carries a size)."""
     global LORAS, _APPLIED_EDIT_LORAS
     refs = [r.convert("RGB") for r in (refs or []) if r is not None]
     if not refs:
@@ -3630,7 +3632,8 @@ def generate_omni(refs, prompt, negative, width, height, steps, seed):
         _log(f"edit: {len(refs)} references, keeping the first {EDIT_MAX_REFS} (the edit "
              "LoRAs were trained with one reference, or two as scene + subject)")
         refs = refs[:EDIT_MAX_REFS]
-    w, h = edit_output_size(refs[0], width, height)
+    w, h = ((round_to_multiple(int(width)), round_to_multiple(int(height)))
+            if honor_size else edit_output_size(refs[0], width, height))
     # One reference: where the user put it. Two: the order the LoRAs were trained in,
     # the scene on the output's own grid and the subject beside it.
     positions = [EDIT_REF_POSITION] if len(refs) == 1 else ["aligned", "beside"]
