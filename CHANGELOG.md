@@ -4,7 +4,21 @@ All notable changes to crispz-krea2. One versioned entry per feature.
 The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browser tab title.
 
 
-## Unreleased — Edit (references) tab
+## 1.17.0 — 2026-12-05 — Release: Edit (references) tab, Civitai single-file checkpoints, LoRA robustness, text-encoder swap
+
+Consolidates everything since **1.16.0** (50 entries, details in the sections below).
+The headline is **instruction editing**: the **Edit (references)** tab edits an image
+from a prompt through the community Krea 2 edit LoRAs. Also in this release: Civitai
+**single-file checkpoints** (bf16 / FP8 / INT8 / GGUF) loaded through the app's own
+conversion, with a quantization cache; **LoRA loading that says why** when a file is
+refused, plus LoKr and DoRA support and the LoRA library outside the app folder; the
+**text-encoder swap**; **AI provenance** (C2PA reading, TrustMark watermark);
+`{a|b|c}` **variants** in every prompt; a **persistent job queue** with a soft pause;
+CPU offload on `auto` (a boot VRAM test picks the mode); **Upscale after generate**;
+third-party **style catalogs** imported as native styles and wildcards; metadata that
+names the input image and what really ran; and the app's messages in English.
+
+### Edit (references) tab
 
 - **Instruction editing in the UI** (2026-12-05): the **Edit (references)** tab of
   crispz-moss comes to Krea 2. Ref 1 + an instruction prompt -> an edited image, through
@@ -21,7 +35,19 @@ The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browse
   `CAPABILITIES['omni']` stays false (no native Omni model) and the family CLI protocol
   (`czp edit`) is not wired to it yet.
 
-## Unreleased : performance presets and config.txt
+### Third-party style catalogs as native styles and wildcards
+
+- `tools/omniforge_import.py` converts a ComfyUI style pack (OmniForge Krea2 MegaStyles)
+  into the two systems the app already has: style JSON files for the picker and
+  wildcard files for the prompt. The custom node is never needed at runtime. The
+  generated catalogs are not versioned (the pack's licence forbids redistribution):
+  only the importer is. Credit the pack's author for anything published from it.
+- Style hover previews work for imported styles: the sample file name is now sanitized
+  (`:` and `&` in a style name made the file impossible on Windows); the legacy name is
+  still tried first. `tools/style_thumbs.py` renders the previews, `tools/style_sheet.py`
+  assembles a contact sheet.
+
+### Performance presets and config.txt
 
 - **Extra folder lists on Linux** (2026-11-07, whole family): `loras_extra_dirs` and the
   other 'a;b' folder lists were split on os.pathsep blindly, so on Linux (the CI) a
@@ -44,7 +70,7 @@ The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browse
   `performance_presets_merge: false` keeps the config's list alone. The built-in list in `cz_ui.py` was a stale one (Turbo 8 / Quality 20 / Base CFG
   28), masked by the sample: it is now the sample's step counts, with a test.
 
-## Unreleased — The LoRA library can live outside the app folder
+### The LoRA library can live outside the app folder
 
 `loras_dir` was the only folder the app ever looked in. A library shared with ComfyUI or
 Forge — the normal setup — meant moving it or keeping a second copy.
@@ -57,7 +83,7 @@ library. Models > LoRA carries the field, applied live and persisted.
 
 Ported from crispz-klein. Tests in `tests/test_lora_extra_dirs.py`.
 
-## Unreleased — A card that refuses an offload mode no longer ends in a traceback
+### A card that refuses an offload mode no longer ends in a traceback
 
 In offload `none` the whole model is copied onto the card at once. With a big model that
 can fail in the DRIVER rather than in torch's allocator — `CUDA error: out of memory`, or
@@ -72,7 +98,7 @@ mode that was actually asked for, not the fallback's.
 
 Tests in `tests/test_offload_fallback.py`.
 
-## Unreleased — CivitAI finds the checkpoints kept outside the app folder
+### CivitAI finds the checkpoints kept outside the app folder
 
 🔎 Fetch from CivitAI answered `model file not found` for every checkpoint of the
 extra folder, while the Asset Browser listed it perfectly well. Found on crispz-klein,
@@ -90,7 +116,7 @@ gains it (it has none today — one LoRA folder, period). `--loras-dir` /
 
 Tests in `tests/test_civitai_extra_dirs.py`, plus two in `tests/test_civitai_batch.py`.
 
-## Unreleased — The dropdown popup: `spellcheck` was only half of it
+### The dropdown popup: `spellcheck` was only half of it
 
 `spellcheck="false"` went in and the bar of word candidates ("Latin / latine / latins")
 kept appearing over the open LoRA list. Measured on the running app, the field reported
@@ -104,7 +130,7 @@ Set per field rather than on `<body>` — the attribute inherits, and the prompt
 dropdowns off on both, 18/18 textareas untouched, and a dropdown Gradio remounts gets both
 within a tick.
 
-## Unreleased — A long load no longer kills the progress bar for good
+### A long load no longer kills the progress bar for good
 
 **The symptom.** Loading a new Krea 2 checkpoint (a 13 GB single file, ~400 s for the
 one-off conversion) ended in a wall of Gradio/Starlette traceback — `404` on the SSE
@@ -127,7 +153,7 @@ Same approach as the existing `_disable_brotli` patch — the symbol is replaced
 behaviour is otherwise untouched, and it is idempotent. A test fails loudly if upstream
 changes that function, so the patch does not quietly become dead weight.
 
-## Unreleased — Asset Browser: delete really deletes
+### Asset Browser: delete really deletes
 
 **The bug.** `delete_asset(rel)` resolved the file against `DEFAULT_OUTPUT_DIR` — the
 folder from `config.txt` — while the Asset Browser opens on the folder the **UI** currently
@@ -145,7 +171,7 @@ accepted (`register_output_dir`, called where the runtime path is already allow-
 the configured folder is registered at import so the common case needs nothing. A path
 climbing out of the folder was already refused and still is.
 
-## Unreleased — LoRA: every file in the folder now loads, or says why not
+### LoRA: every file in the folder now loads, or says why not
 
 Three more shapes diffusers' Krea 2 converter cannot read, on top of the alphas (below).
 It walks the keys matching `\.lora_[AB]\.weight$`, maps them and pops them; anything else
@@ -168,7 +194,7 @@ survives the conversion and dies on `state_dict should be empty at this point`.
 Swept over the whole folder: **496 files → 479 convert, 14 LoKr on their own merge path, 3
 refused with a reason, 0 unexplained failures.**
 
-## Unreleased — LoRA: the Krea 2 trainers' alphas no longer block the load
+### LoRA: the Krea 2 trainers' alphas no longer block the load
 
 diffusers' Krea 2 converter walks the `.lora_A`/`.lora_B` keys, maps them
 (`wq/wk/wv/wo/gate` → `to_q/to_k/to_v/to_out.0/to_gate`) and pops them — but it never pops
@@ -185,7 +211,7 @@ bugs: 14 LoKr files (handled by the app's own merge path, not by diffusers) and 
 the `lora_down`/`lora_up` form, which that converter does not read at all.
 
 
-## Unreleased — LoRA: a meta parameter no longer poisons every later load
+### LoRA: a meta parameter no longer poisons every later load
 
 A LoRA load can leave parameters on the `meta` device. One is terminal: `pipe.to(DEVICE)`
 raises `Cannot copy out of meta tensor; no data!`, and peft builds each adapter on the
@@ -197,7 +223,7 @@ parameter lives), so the render runs LoRA-free rather than not at all. The hot-s
 fallback also wipes the half-injected adapters instead of leaving them for the next load to
 reuse under the same `cz_lora_i` names.
 
-## Unreleased — UI: no more spell-check popup over the dropdowns
+### UI: no more spell-check popup over the dropdowns
 
 A Gradio dropdown is an `<input role="listbox">` holding the current value — here a file
 name. The browser spell-checked it and dropped its suggestion bar straight over the open
@@ -208,7 +234,7 @@ LoRA list. The injected JS now sets `spellcheck="false"` (plus `autocorrect`,
 `role="listbox"` matches the closed lists and nothing else in this UI: the prompts are
 `<textarea>`s and keep their spell-check. The debounce uses `setTimeout` and not
 `requestAnimationFrame`, which is paused while the tab is hidden.
-## Unreleased — The app's own messages are in English
+### The app's own messages are in English
 
 Part of what the app printed was still French, inside an otherwise English interface:
 the two out-of-VRAM panels in the UI, the `[VRAM]` peak report, the time-log warning,
@@ -237,7 +263,7 @@ smaller modules with the `tools/` scripts, and the tests. Two test files are lef
 French on purpose -- `tests/test_queue.py` and `tests/test_quant_formats.py` are being
 worked on locally and are not ours to rewrite mid-flight.
 
-## Unreleased — `czp`: an op the tool does not implement answers JSON, not an argparse usage
+### `czp`: an op the tool does not implement answers JSON, not an argparse usage
 
 The CLI validated the op name against `OPS`, the list of ops **this tool** implements, so a
 tool without (say) `edit` refused it with an argparse usage dump on stderr and exit 2 — which
@@ -253,7 +279,7 @@ which shrank the argparse choices with it, so its `SystemExit(2)` escaped the te
 file short — 9 of 24 tests ran, all printing OK, and the file exited 2. `tests/test_protocol.py`
 runs 24 of 24 now and pins `OPS` as a subset of the vocabulary.
 
-## Unreleased — A DoRA LoRA no longer takes the whole session down
+### A DoRA LoRA no longer takes the whole session down
 
 Picking a DoRA LoRA could fail to apply with `LoRA hot-swap failed (Cannot copy out of
 meta tensor)`, and cost a full model reload every time. Found on crispz-klein (1.36.6),
@@ -275,7 +301,7 @@ restart.
 
 Tests in `tests/test_lora_offload.py`.
 
-## Unreleased — CPU offload defaults to `auto`: a boot VRAM test picks the fastest safe mode
+### CPU offload defaults to `auto`: a boot VRAM test picks the fastest safe mode
 
 On Windows, a model that does not fit in VRAM does not crash: the NVIDIA driver's
 *Sysmem Fallback* silently spills it to shared RAM and renders become 50–100× slower
@@ -295,7 +321,7 @@ config.txt, then `auto`. Presets no longer force `cpu_offload: none` (Low VRAM k
 `sequential`). The logic lives in the standalone `cz_hw.py`, vendored from
 crispz-studio to the whole family.
 
-## Unreleased — An out-of-VRAM error in a batch no longer leaves the app stuck
+### An out-of-VRAM error in a batch no longer leaves the app stuck
 
 Ported from crispz-klein 1.36.4. There, a Reference (Omni) batch with Upscale after
 generate and the detailer ran out of VRAM at the fourth image (`CUDA error: out of
@@ -312,7 +338,7 @@ skips the remaining faces or hands instead of failing on each one. Between two i
 of a batch (Omni and txt2img), the cache goes back to the driver. The log gives the free
 VRAM after each release. Tests in `tests/test_vram_retry.py`.
 
-## Unreleased — Describe writes a prose prompt that rebuilds the image, in the style you pick
+### Describe writes a prose prompt that rebuilds the image, in the style you pick
 
 Ported from crispz-klein 1.36.0-1.36.1. Describe asked the vision model for
 comma-separated tags in six categories: about 40 words, padded with "8k resolution",
@@ -337,7 +363,7 @@ falls back to the caption model when Ollama fails; the caption model can be an O
 vision model, with BLIP as fallback. Tests in `tests/test_describe_styles.py` and
 `tests/test_ollama_thinking.py`.
 
-## Unreleased — Reference (Omni) gets the batch, the detailer and Upscale after generate
+### Reference (Omni) gets the batch, the detailer and Upscale after generate
 
 Ported from crispz-klein 1.36.3. Reference (Omni) made one image and ignored three
 settings without a word: **Image number** (always one image), the face / hand
@@ -351,7 +377,7 @@ why; an Omni error in the middle of a batch keeps the images already made. The O
 tab's **Edit** button and the job queue go through the same path. Tests in
 `tests/test_omni_batch.py`.
 
-## Unreleased — Improve prompt and negative: directives, format and syntax kept
+### Improve prompt and negative: directives, format and syntax kept
 
 Improve is rebuilt on `prompt_improve.py`, the module shared by the crispz family
 (instructions and pure functions from Fooocus2026 custom-28, custom-31, custom-34).
@@ -373,7 +399,7 @@ replays without `think` on HTTP 400.
 Tests: `tests/test_prompt_improve.py` (the 31 reference tests + transport and
 settings), `tests/test_improve_wiring.py` (UI handlers, CLI, config compatibility).
 
-## Unreleased — `{a|b|c}` variant groups in every prompt entry point
+### `{a|b|c}` variant groups in every prompt entry point
 
 Prompts accept the *dynamic prompts* syntax (`{a|b|c}`, `{a|}`, `{2$$a|b|c}`,
 `{1-3$$a|b|c}`, `{2$$ and $$a|b|c}`, nesting), from `prompt_variants.py`, the module
@@ -395,7 +421,7 @@ Tests: `tests/test_prompt_variants.py` (the 23 reference tests),
 `tests/test_variants_wiring.py` (no-regression against the previous
 `_apply_wildcards`, and each wired path).
 
-## Unreleased — The text-encoder list shows the Hugging Face cache
+### The text-encoder list shows the Hugging Face cache
 
 Ported from crispz-klein 1.35.1. An encoder downloaded from Hugging Face lives in the HF
 cache, and the Text encoder list only scanned `text_encoders` folders: it showed nothing
@@ -407,7 +433,7 @@ the same family but another size are **named under the list** with the reason in
 of silently missing. The list follows a model change, and an id is looked up in the
 cache first, so it also works offline. Regression test in `tests/test_text_encoder.py`.
 
-## Unreleased — The boot check offers the GitHub update
+### The boot check offers the GitHub update
 
 Ported from crispz-klein 1.35.0. `boot_check.bat` (and its `_lan` / `_web` wrappers) now looks for new commits on
 GitHub before the diagnostics, and offers them: step `[MAJ]` lists up to eight of them and
@@ -434,7 +460,7 @@ code, so the boot can tell a finished update from a failed one.
 
 Regression tests in `tests/test_update_check.py`, on real temporary git repositories.
 
-## Unreleased — FP8 weights stored at scale, read as such
+### FP8 weights stored at scale, read as such
 
 Ported from crispz-klein 1.34.1. A FLUX.2 file of the library
 (`kleinFinalcutFP16FP8_comfyQuant`) stores its FP8 weights **already at scale** and still
@@ -451,7 +477,7 @@ No Krea 2 file of the library has this layout today, so no conversion cached und
 the checkpoint) must be deleted once: the conversion cache is keyed on the file, not on the
 reader. Regression tests in `tests/test_prescaled_fp8.py`.
 
-## Unreleased — Swap the text encoder
+### Swap the text encoder
 
 Ported from crispz-klein 1.34.0. Models > Checkpoints gets a **Text encoder** picker.
 Default is the base repo's own Qwen3-VL, as before. Otherwise a transformers folder
@@ -500,7 +526,7 @@ renders the same image bit for bit (0/255 at 1024 x 1024, 8 steps, same seed), a
 text-only Qwen3 is refused (Krea 2 needs a `qwen3_vl`). Regression tests in
 `tests/test_text_encoder.py`.
 
-## Unreleased — CivitAI's CFG, converted to Krea 2's guidance
+### CivitAI's CFG, converted to Krea 2's guidance
 
 *Apply CivitAI recommended settings* copied the published `cfgScale` straight into the
 guidance slider. CivitAI publishes a **standard** CFG (ComfyUI, A1111):
@@ -518,7 +544,7 @@ the value as CivitAI published it; only its application converts. Checked on GPU
 (mean gap 22.7/255) and takes 1.95 times as long as guidance 0; guidance 0 twice gives
 the same image. Regression tests in `tests/test_civitai_guidance.py`.
 
-## Unreleased — The input image, named
+### The input image, named
 
 Ported from crispz-klein 1.32.0. An img2img, an inpaint or an edit is defined as much
 by its input as by its prompt, and one of the four save paths recorded it: the batch
@@ -538,7 +564,7 @@ written: a missing field beats an invented one.
 
 Regression tests in `tests/test_gen_meta.py`.
 
-## Unreleased — Metadata that describes the image, not the intention
+### Metadata that describes the image, not the intention
 
 Two holes, ported from crispz-klein 1.31.0, both the same kind: an image that cannot be
 reproduced from its own file, or worse, one that claims something untrue.
@@ -563,7 +589,7 @@ actually read, where no LoRA had ever appeared.
 
 Regression tests in `tests/test_gen_meta.py`.
 
-## Unreleased — LoKr, merged into the weights
+### LoKr, merged into the weights
 
 A LyCORIS LoKr applied nothing here, and said nothing. Its update is a Kronecker
 product, `dW = w1 (x) w2`; peft cannot pose it and diffusers has no conversion for it
@@ -600,7 +626,7 @@ swapped in place. LoHa remains unsupported and refused by name.
 
 Regression tests in `tests/test_lokr_merge.py`.
 
-## Unreleased — cache the encoded prompt: stop moving the text encoder per call
+### Cache the encoded prompt: stop moving the text encoder per call
 
 Encoding a prompt walks the text encoder onto the GPU. Under
 `default_cpu_offload: "model"` — which this fork ships — that transfer is paid on
@@ -625,7 +651,7 @@ passing the prompt through: a cache must never cost a render.
 
 Regression test: `tests/test_prompt_embed_cache.py`.
 
-## Unreleased — the Models tab was empty on any install that keeps models elsewhere
+### The Models tab was empty on any install that keeps models elsewhere
 
 The Asset Browser catalogue walked only the **main** checkpoints folder and
 matched only `.safetensors`. An install whose models live in the *extra* folder —
@@ -644,7 +670,7 @@ crispz-studio 39, crispz-qwen-edit 10, crispz-krea2 16.
 Found on crispz-klein (0 → 22). Regression test:
 `tests/test_asset_browser_dirs.py`.
 
-## Unreleased — the app finally calls itself by its own name
+### The app finally calls itself by its own name
 
 Everything below the `TOOL` constant still said **crispz-studio**: the README
 title and its blockquote (which also advertised *Z-Image* — the parent's model,
@@ -661,7 +687,7 @@ stays untouched: `FORK.md`, "ported from crispz-studio", "measured on
 crispz-studio", the family enumerations in `cz_protocol.py` and `install.sh`, and
 the cross-references telling you to pass an image through a sibling app.
 
-## Unreleased — the hand detailer was declared missing while it was ready to run
+### The hand detailer was declared missing while it was ready to run
 
 `_hands_available()` tested for the `ultralytics` package. But at run time the
 detailer needs only **onnxruntime** plus the detector exported once to
@@ -684,7 +710,7 @@ Found on crispz-klein, where the case actually happened; propagated across the
 family, which shares `cz_protocol.py` by copy. Regression test:
 `tests/test_hands_available.py`.
 
-## Unreleased — 'Upscale after generate' now available (pure-ESRGAN chaining)
+### 'Upscale after generate' now available (pure-ESRGAN chaining)
 
 The checkbox was hidden on Krea 2 because the txt2img->upscale chain goes
 through process_one(), which includes the img2img refine - unavailable here.
@@ -694,7 +720,7 @@ chain forces the refine denoise to 0 as long as there is no img2img pipeline -
 the day diffusers ships Krea2Img2ImgPipeline, the full ESRGAN+refine chain
 lights up by itself.
 
-## Unreleased — quant cache DISABLED by default: unpickled torchao tensors render ~3.3x slower
+### Quant cache DISABLED by default: unpickled torchao tensors render ~3.3x slower
 
 A/B measured at identical settings (1024x1536, 24 steps, offload model):
 316 s per render after a DIRECT load (bf16 + quantize) vs 1060 s after loading
@@ -707,7 +733,7 @@ for re-testing on a future torch/torchao pair. The CONVERT cache remains the
 supported speed layer (bf16 folder -> normal quantized load). If you enabled
 the quant cache, cache/krea2_quant can be deleted (~12 GB per entry).
 
-## Unreleased — aspect ratios capped at ~1.05 Mpx (32 GB VRAM budget)
+### Aspect ratios capped at ~1.05 Mpx (32 GB VRAM budget)
 
 At 1024x1536 (1.57 Mpx) the quantized 12.9B transformer plus its activations
 sit at a measured 32.1/32.6 GB - any third-party allocation tips the render
@@ -717,7 +743,7 @@ entries are replaced by same-ratio ~1 Mpx equivalents (2:3 exact -> 832x1248,
 served, the final size belongs to the ESRGAN upscale. Legacy labels stored in
 presets/preferences resolve automatically to their capped equivalent.
 
-## Unreleased — prompt & negative boxes: capped growth + a visible scrollbar
+### Prompt & negative boxes: capped growth + a visible scrollbar
 
 A long prompt used to grow the textarea unpredictably (Gradio-version
 dependent) and then CLIP silently, the text continuing below the fold with no
@@ -725,7 +751,7 @@ scroll cue on the dark theme. The prompt now grows to 12 lines (~+20%) and the
 negative to 6, then SCROLLS - with a themed, visible scrollbar (CSS capped at
 17em/9em as a version-proof backstop). Same behaviour across the whole family.
 
-## Unreleased — face & hand detailers brought up to crispz-studio level
+### Face & hand detailers brought up to crispz-studio level
 
 The family carried a PRE-FIX copy of the face detailer and no hand detailer at
 all. Ported from crispz-studio, current version:
@@ -749,7 +775,7 @@ NB crispz-krea2: both detailers stay hidden (HAS_IMG2IMG gate) - diffusers
 has no Krea2Img2ImgPipeline yet, and the detail pass is an img2img refine.
 The port keeps the family aligned for the day the pipeline lands.
 
-## Unreleased — quant-cache fix: keyed on the ORIGINAL file, checked BEFORE conversion
+### Quant-cache fix: keyed on the ORIGINAL file, checked BEFORE conversion
 
 Field bug (caught live): the quantization-cache key was built from the
 CONVERTED folder, so purging cache/krea2_convert - a legitimate cleanup the
@@ -769,7 +795,7 @@ checkpoint selection triggered a full ~10-17 min reconversion despite its
 Tests: tests/test_quant_cache.py grows to 7 cases, including
 key-survives-convert-purge and legacy-migration.
 
-## Unreleased — quantization cache: every transformer load drops to ~4 s
+### Quantization cache: every transformer load drops to ~4 s
 
 Loading Krea 2 - app startup and checkpoint swaps alike - used to read ~26 GB
 of bf16 and quantize it with torchao EVERY time (~60-90 s). The quantized form
@@ -784,7 +810,7 @@ serialization failure is non-fatal (direct load continues).
 Tests: tests/test_quant_cache.py (5 cases, stubbed - keying, hit/miss,
 invalidation, LRU prune, off switch).
 
-## Unreleased — Civitai single-file checkpoints load at last: our own Comfy→diffusers conversion
+### Civitai single-file checkpoints load at last: our own Comfy→diffusers conversion
 
 diffusers has no `from_single_file` for `Krea2Transformer2DModel` — so we wrote
 the key mapping ourselves. The Comfy/Civitai single-file layout mirrors the
@@ -829,7 +855,7 @@ re-export): pure renames (`blocks.N` → `transformer_blocks.N`, `txtfusion` →
   ConvRot round-trip corr > 0.99, AIO prefix, foreign-architecture refusal,
   missing-key reporting, cache off).
 
-## Unreleased — queue: persistence + soft ⏸ Pause (ported from crispz-studio)
+### Queue: persistence + soft ⏸ Pause (ported from crispz-studio)
 
 The job queue now SURVIVES a restart or crash: saved to cache/queue.json after
 every mutation (add/move/remove/clear) AND after every job, restored at startup
@@ -839,7 +865,7 @@ ways to halt a run: the new ⏸ Pause button finishes the current job then
 suspends; Stop interrupts mid-render and the interrupted job now STAYS queued
 (it was discarded before) - it re-runs entirely on resume.
 
-## Unreleased — AI provenance: C2PA reading + TrustMark invisible watermark (EU AI Act art. 50)
+### AI provenance: C2PA reading + TrustMark invisible watermark (EU AI Act art. 50)
 
 New optional brick `cz_provenance.py` (CPU only, the GPU is never touched), for
 machine-readable AI disclosure as required by EU AI Act Article 50 (applicable
@@ -866,7 +892,7 @@ Aug 2 2026; systems already on the market have until Dec 2 2026):
   `provenance_watermark: on` + GGUF/offload `model`; the watermark hook runs at save
   time only, and stays off by default.
 
-## Unreleased — XYZ grid: full-Prompt A/B axis + type-ahead suggestions
+### XYZ grid: full-Prompt A/B axis + type-ahead suggestions
 
 **Why.** Comparing whole prompts needed Prompt S/R gymnastics, and filling the
 Checkpoint/LoRA value fields meant copy-pasting long file names by hand.
@@ -885,7 +911,7 @@ Checkpoint/LoRA value fields meant copy-pasting long file names by hand.
   local **`__wildcards__`** on the `Prompt` / `Prompt S/R` axes when the current token
   starts with `__`. CSV segments respected. Disable with `xyz_grid.suggest: false`.
 
-## Unreleased — CLI parity flags (capability-gated on Krea 2)
+### CLI parity flags (capability-gated on Krea 2)
 
 Ported from crispz-studio: **`--reframe-fit contain|cover`** (only **cover** works here
 — plain crop, no diffusion; smoke-tested 1376×768), **`--force-ratio W:H`** +
@@ -894,7 +920,7 @@ Ported from crispz-studio: **`--reframe-fit contain|cover`** (only **cover** wor
 pipeline on Krea 2 — verified). The `-o` single-file path now honours the forced ratio
 like the standard path. Documented in README_CLI.md with the Krea 2 limitations.
 
-## Unreleased — Force aspect ratio radio (crop only on Krea 2) + README accuracy
+### Force aspect ratio radio (crop only on Krea 2) + README accuracy
 
 Ported from crispz-studio, gated by capabilities: the Upscale/img2img "Force aspect
 ratio" checkbox becomes a radio — **Off / Crop to fit**. The family's **Extend
@@ -905,7 +931,7 @@ README fixed where it inherited studio wording: **no single-file checkpoint load
 Krea 2** (no `from_single_file` on `Krea2Transformer2DModel`) — HF/diffusers repos
 only. Unit tests: `tests/test_force_ratio.py` (crop, setter, gated extend, UI mapping).
 
-## Unreleased — Fix: a LoRA picked as checkpoint no longer hunts for an SD1.5 config
+### Fix: a LoRA picked as checkpoint no longer hunts for an SD1.5 config
 
 **Why.** A LoRA file misfiled in a checkpoints folder (e.g. `ZITnsfwLoRAv3.safetensors`)
 could be selected as the transformer: diffusers cannot recognise the state dict, falls
@@ -923,7 +949,7 @@ offline mode keeps working. Validated: 3 real Z-Image LoRAs detected, a real che
 accepted and actually loaded through the new path (25 s, valid model), the forced-LoRA
 guard raises the clear error, smoke 22/22.
 
-## Unreleased — Fix: concurrent generations no longer corrupt the shared scheduler
+### Fix: concurrent generations no longer corrupt the shared scheduler
 
 **Why.** Gradio does not serialise events from DIFFERENT listeners: a manual **Generate**
 still running while **Run queue** starts its first job (or the face detailer refining)
@@ -940,7 +966,7 @@ process_one→refine, detailer) stays free thanks to the RLock. Validated: 4 thr
 locked function show zero overlap, nesting does not deadlock, all entry points wrapped,
 smoke 22/22.
 
-## Unreleased — Thumbnail cache: app-folder default, UI field, and CLI flags for the new features
+### Thumbnail cache: app-folder default, UI field, and CLI flags for the new features
 
 - **New default location**: the Asset Browser thumbnail cache now lives in **`<app>/cache/`**
   (gitignored) instead of inside the output folder — the app folder is usually on a fast

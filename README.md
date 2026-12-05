@@ -3,7 +3,7 @@
 > Krea 2 txt2img studio (a Fooocus-style fork of
 > [crispz](https://github.com/mikecastrodemaria/crispz) via
 > [crispz-studio](https://github.com/mikecastrodemaria/crispz-studio)).
-> Current version: **1.16.0** — see [CHANGELOG.md](CHANGELOG.md).
+> Current version: **1.17.0** — see [CHANGELOG.md](CHANGELOG.md).
 
 ![crispz-krea2 — Krea 2 creation studio](assets/screenshot.png)
 
