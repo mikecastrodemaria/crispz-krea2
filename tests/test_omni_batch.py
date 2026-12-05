@@ -1,4 +1,4 @@
-"""Reference (Omni): the "Image number" batch, the detailer and "Upscale after generate", as in
+"""Reference tab (Edit (references) on this fork, Reference (Omni) upstream): the "Image number" batch, the detailer and "Upscale after generate", as in
 txt2img. Omni made only one image and ignored those three settings without a word (ported from
 crispz-klein 1.36.3). The Omni generation, the upscale and the detailer are stubbed: neither a GPU nor a model.
 
@@ -21,7 +21,7 @@ import cz_ui
 def _call(**over):
     """_ui_generate in Reference (Omni) mode, passed by parameter NAMES."""
     base = dict(prompt="a car", negative="", styles=[], style_random=False, use_input=True,
-                input_image=None, input_mode="Reference (Omni)",
+                input_image=None, input_mode=cz_ui.REF_MODE,
                 ref1=Image.new("RGB", (32, 32)), ref2=None, ref3=None, ref4=None,
                 faceswap_enable=False, faceswap_src=None, width=64, height=64, gen_steps=4,
                 image_number=1, seed=10, guidance=cz_pipeline.GUIDANCE,
@@ -84,7 +84,7 @@ def test_omni_batch_makes_n_images_with_seed_plus_i():
     with _Stubs() as st:
         gal, rep, _h, _h2 = _call(image_number=3)
     assert [s for _p, s in st.omni] == _seeds(3), st.omni
-    assert len(gal) == 3 and "omni x3" in rep, rep
+    assert len(gal) == 3 and f"{cz_ui.REF_TAG} x3" in rep, rep
     assert st.up == [], st.up                          # the box unticked: no upscale
     print("OK test_omni_batch_makes_n_images_with_seed_plus_i")
 
@@ -93,7 +93,7 @@ def test_omni_upscale_only_when_asked():
     with _Stubs() as st:
         _g, rep, _h, _h2 = _call(auto_upscale=True)
     assert st.up == [(32, 32)], st.up
-    assert "omni+upscale" in rep and "64x64" in rep, rep
+    assert f"{cz_ui.REF_TAG}+upscale" in rep and "64x64" in rep, rep
     print("OK test_omni_upscale_only_when_asked")
 
 
@@ -112,7 +112,7 @@ def test_an_upscale_failure_keeps_the_omni_image():
         cz_ui.process_one = boom
         gal, rep, _h, _h2 = _call(auto_upscale=True)
     assert len(gal) == 1 and "upscale skipped" in rep and "32x32" in rep, rep
-    assert "omni+upscale" not in rep, rep
+    assert f"{cz_ui.REF_TAG}+upscale" not in rep, rep
     print("OK test_an_upscale_failure_keeps_the_omni_image")
 
 

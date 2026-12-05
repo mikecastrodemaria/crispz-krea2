@@ -1,4 +1,4 @@
-"""Smoke test of the Krea 2 instruction-edit prototype (cz_krea2_edit) on REAL weights.
+"""Smoke test of Krea 2 instruction editing (cz_krea2_edit) on REAL weights.
 
     python tools/edit_smoke.py --image source.jpg --prompt "the same woman in a Paris cafe"
 

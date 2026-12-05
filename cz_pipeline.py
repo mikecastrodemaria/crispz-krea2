@@ -83,7 +83,9 @@ CAPABILITIES = {
     "txt2img": True,
     "img2img": False,   # no Krea2Img2ImgPipeline  -> refine, upscale-refine, harmonize
     "inpaint": False,   # no Krea2InpaintPipeline  -> inpaint, outpaint, reframe(contain)
-    "omni": False,      # no instruction-based editing
+    "omni": False,      # no native edit / Omni pipeline (no Qwen-Image-Edit equivalent)
+    "edit": True,       # instruction editing through the community edit LoRAs
+                        # (cz_krea2_edit + cz_edit_loras): the Edit (references) tab
     "lora": True,       # Krea2Transformer2DModel herite de PeftAdapterMixin
     "single_file": True,    # not through diffusers (no FromOriginalModelMixin) but through OUR
                             # conversion: a Civitai .safetensors (bf16 / FP8 / INT8 'scaled')
@@ -234,6 +236,26 @@ LORA_WEIGHT = min(LORA_WEIGHT_MAX, max(LORA_WEIGHT_MIN, LORA_WEIGHT))
 # the v1.2+/v2 training-matched geometry, 'crop' the v1/v1.1 legacy one.
 EDIT_GROUNDING_PX = int(CONFIG.get("edit_grounding_px", 768) or 768)
 EDIT_FIT_MODE = str(CONFIG.get("edit_fit_mode", "fit") or "fit").strip().lower()
+# The Edit (references) tab. EDIT_LORAS = the preset picked in the tab, as (path, weight):
+# applied for the edit ONLY, on top of the LoRA slots, and gone on the next txt2img.
+# EDIT_REF_POSITION = where a single reference sits for the model: 'aligned' (same pixel
+# grid as the output: pose and framing are kept, good for "change this detail") or
+# 'beside' (next to it: identity kept, pose and framing free). EDIT_SIZE_FROM_SETTINGS:
+# False = the output takes Ref 1's ratio (longest side capped by EDIT_MAX_EDGE), True =
+# the Settings width / height. EDIT_MAX_REFS: the edit LoRAs were trained with one
+# reference, or two as [scene, subject].
+EDIT_LORAS = []
+_APPLIED_EDIT_LORAS = []
+EDIT_MAX_REFS = 2
+EDIT_REF_POSITIONS = ("aligned", "beside")
+EDIT_REF_POSITION = str(_prefs.get("edit_ref_position",
+                                   CONFIG.get("edit_ref_position", "aligned"))
+                        or "aligned").strip().lower()
+if EDIT_REF_POSITION not in EDIT_REF_POSITIONS:
+    EDIT_REF_POSITION = "aligned"
+EDIT_SIZE_FROM_SETTINGS = bool(_prefs.get("edit_size_from_settings",
+                                          CONFIG.get("edit_size_from_settings", False)))
+EDIT_MAX_EDGE = int(CONFIG.get("edit_max_edge", 1280) or 1280)
 # LoRAs applied AT STARTUP (e.g. Lightning 8-step). config 'default_loras' = a list of
 # names (inside LORAS_DIR) or of [name, weight] pairs. Resolved to (path, weight).
 for _spec in (CONFIG.get("default_loras") or []):
@@ -244,7 +266,8 @@ for _spec in (CONFIG.get("default_loras") or []):
         if os.path.isfile(_p):
             LORAS.append((_p, float(_w)))
 # Omni/Edit model: none on Krea 2 (no Qwen-Image-Edit equivalent). It stays empty ->
-# the corresponding tab does not appear (see omni_on in cz_ui). Kept as a variable because
+# no native Omni tab (editing goes through the edit LoRAs instead: CAPABILITIES['edit'],
+# EDIT_LORAS above, and omni_on in cz_ui). Kept as a variable because
 # cz_ui / cz_cli read it.
 OMNI_MODEL = (os.environ.get("ZIMAGE_OMNI_MODEL") or CONFIG.get("zimage_omni_model")
               or DEFAULT_OMNI_REPO or "").strip()
@@ -1599,6 +1622,90 @@ def set_loras(slots):
         LORAS = new
         _log("LoRAs -> " + (", ".join(f"{os.path.basename(p)}@{w}" for p, w in new) or "(none)")
              + " -> applied on next run (hot-swap, no model reload)")
+
+
+def set_edit_loras(slots):
+    """The edit preset of the Edit (references) tab. slots = [(name, weight)] where the
+    name is a cz_edit_loras preset (downloaded on its first use), an absolute path, or a
+    file of the LoRA folders. Nothing is loaded here: the set is applied by the next edit
+    (generate_omni), hot, and only for it. Raises when a preset cannot be downloaded."""
+    global EDIT_LORAS
+    import cz_edit_loras
+    new = []
+    for name, weight in (slots or []):
+        if not name or name in ("None", "none", ""):
+            continue
+        name = cz_edit_loras.strip_label(name) if isinstance(name, str) else name
+        if cz_edit_loras.spec(name) is not None:
+            p = cz_edit_loras.resolve(name)
+        else:
+            p = resolve_lora_path(name)
+        w = min(LORA_WEIGHT_MAX, max(LORA_WEIGHT_MIN, float(weight)))
+        new.append((p, w))
+    if new != EDIT_LORAS:
+        EDIT_LORAS = new
+        _log("edit LoRAs -> " + (", ".join(f"{os.path.basename(p)}@{w}" for p, w in new)
+                                 or "(the default preset)")
+             + " -> applied on the next edit only")
+    return EDIT_LORAS
+
+
+def set_edit_size_from_settings(on):
+    """Edit (references): True = the output takes the Settings width / height (and so
+    their aspect ratio), False = Ref 1's ratio. Said once per change."""
+    global EDIT_SIZE_FROM_SETTINGS
+    on = bool(on)
+    if on != EDIT_SIZE_FROM_SETTINGS:
+        EDIT_SIZE_FROM_SETTINGS = on
+        _log("edit output size -> " + ("the Settings width / height" if on
+                                       else f"Ref 1's ratio (longest side <= {EDIT_MAX_EDGE}px)"))
+    return EDIT_SIZE_FROM_SETTINGS
+
+
+def set_edit_ref_position(pos):
+    """Edit (references): where a single reference sits ('aligned' or 'beside', see
+    EDIT_REF_POSITION). An unknown value changes nothing."""
+    global EDIT_REF_POSITION
+    pos = str(pos or "").strip().lower()
+    if pos in EDIT_REF_POSITIONS and pos != EDIT_REF_POSITION:
+        EDIT_REF_POSITION = pos
+        _log("edit reference position -> " + pos
+             + (" (pose and framing kept)" if pos == "aligned"
+                else " (identity kept, pose and framing free)"))
+    return EDIT_REF_POSITION
+
+
+def edit_output_size(ref, width, height):
+    """The (width, height) of an edit. Settings' own when EDIT_SIZE_FROM_SETTINGS; otherwise
+    Ref 1's size, scaled DOWN so its longest side fits EDIT_MAX_EDGE (never up: enlarging
+    is the upscaler's job), on the model's /16 grid."""
+    if EDIT_SIZE_FROM_SETTINGS or ref is None:
+        return round_to_multiple(int(width)), round_to_multiple(int(height))
+    rw, rh = ref.size
+    cap = max(256, int(EDIT_MAX_EDGE))
+    k = min(1.0, cap / float(max(rw, rh)))
+    return (max(256, round_to_multiple(int(round(rw * k)))),
+            max(256, round_to_multiple(int(round(rh * k)))))
+
+
+def check_edit_available():
+    """The status line of the Edit (references) tab: is an edit LoRA on disk, or will the
+    first edit download one. Reads the disk only (no network, no model load)."""
+    import cz_edit_loras
+    name = cz_edit_loras.default_preset()
+    if not name:
+        return ("**Edit has no LoRA to run on:** the `edit_loras` config removed every "
+                "preset. Declare one, or put an edit LoRA in a slot of Models > LoRA.")
+    s = cz_edit_loras.spec(name) or {}
+    idx = cz_edit_loras.local_index()
+    have = [n for n in cz_edit_loras.names() if cz_edit_loras.is_downloaded(n, index=idx)]
+    if have:
+        head = "**Edit ready:** " + ", ".join(f"*{n}*" for n in have) + " on disk."
+    else:
+        head = (f"**Edit needs one download:** the *{name}* LoRA (`{s.get('repo', '')}`, "
+                "about 1.8 GB) is fetched on the first edit.")
+    return (head + " The first edit also fetches the small Qwen3-VL processor config "
+            "(a few MB, no weights). Licence of the LoRAs: " + str(s.get("licence", "")))
 
 
 def set_omni_model(repo):
@@ -3468,39 +3575,76 @@ def get_pipe(kind="img2img"):
 
 def _load_omni():
     """Krea 2 has no instruction-based edit model (no Qwen-Image-Edit equivalent at
-    Krea). Kept for API compat: the corresponding tab is hidden by the UI through
+    Krea). Kept for API compat: the native Omni route is never taken, the UI's
+    Edit (references) tab runs generate_omni -> generate_edit (edit LoRAs) instead, see
     CAPABILITIES['omni'] = False."""
     raise UnsupportedFeature(_UNSUPPORTED_MSG["omni"])
 
 
+def _edit_lora_set():
+    """The LoRAs an edit runs with, as (requested set, edit subset).
+
+    Three cases, in this order:
+      - the tab's preset (EDIT_LORAS) is set -> the user's slots + that preset;
+      - a slot of Models > LoRA already carries an edit LoRA -> the slots as they are
+        (stacking a second edit LoRA on top would double the effect);
+      - neither -> the slots + the default preset at its advised weight, downloaded on
+        its first use. An edit must never run WITHOUT an edit LoRA: the model would
+        ignore the source and return an ordinary txt2img.
+    """
+    import cz_edit_loras
+    user = list(LORAS)
+    edit = [pw for pw in EDIT_LORAS if pw not in user]
+    if not EDIT_LORAS:
+        if any(cz_edit_loras.is_edit_path(p) for p, _w in user):
+            return user, [pw for pw in user if cz_edit_loras.is_edit_path(pw[0])]
+        name = cz_edit_loras.default_preset()
+        if not name:
+            raise UnsupportedFeature(
+                "Instruction editing needs a Krea 2 edit LoRA and the `edit_loras` config "
+                "removed every preset: declare one, or put an edit LoRA in a LoRA slot.")
+        s = cz_edit_loras.spec(name) or {}
+        edit = [(cz_edit_loras.resolve(name), float(s.get("weight", 1.0)))]
+        _log(f"edit: no edit LoRA picked -> the {name} preset is applied for this edit")
+    # A file present in both sets counts once, at the tab's weight.
+    edit_paths = {p for p, _w in edit}
+    return [pw for pw in user if pw[0] not in edit_paths] + edit, edit
+
+
 @_gpu_serial
 def generate_omni(refs, prompt, negative, width, height, steps, seed):
-    """Qwen-Image-Edit instruction-based editing: edits one (or several, through 2509)
-    input image(s) according to the instruction prompt. Keeps upstream's signature (cz_ui).
-    width/height are ignored: editing preserves the input image's dimensions."""
+    """The Edit (references) tab: edits Ref 1 (and optionally places the subject of Ref 2
+    into it) according to the instruction prompt. Keeps the family's signature (cz_ui).
+
+    Krea 2 has no edit pipeline: this goes through generate_edit (cz_krea2_edit) with an
+    edit LoRA applied HOT for the edit only -- the LoRA slots are restored afterwards, so
+    the next txt2img swaps the edit LoRA back out (PEFT hot-swap, no model reload).
+    The output takes Ref 1's ratio unless EDIT_SIZE_FROM_SETTINGS (edit_output_size)."""
+    global LORAS, _APPLIED_EDIT_LORAS
     refs = [r.convert("RGB") for r in (refs or []) if r is not None]
     if not refs:
         raise ValueError("Edit needs at least one input image.")
-    pipe = get_pipe("omni")
-    _log(f"edit: {len(refs)} image(s), {int(steps)} steps, cfg {GUIDANCE:.1f} ...")
-    _progress(0.1, f"Editing ({len(refs)} image(s))...")
-    _set_slicing(pipe, max(max(r.size) for r in refs))
-    t0 = time.time()
-    # 2509/Plus takes a list of images; the base revision takes a single one.
-    image_arg = refs if len(refs) > 1 else refs[0]
-    out = _qwen_call(
-        pipe,
-        image=image_arg,
-        prompt=prompt or "",
-        num_inference_steps=int(steps),
-        generator=_make_generator(seed),
-        **_cfg(negative),
-    ).images[0]
-    _log(f"edit done in {time.time() - t0:.1f}s")
-    gc.collect()
-    if DEVICE == "cuda":
-        torch.cuda.empty_cache()
-    return out
+    if not supports("edit"):
+        raise UnsupportedFeature(_UNSUPPORTED_MSG["omni"])
+    if len(refs) > EDIT_MAX_REFS:
+        _log(f"edit: {len(refs)} references, keeping the first {EDIT_MAX_REFS} (the edit "
+             "LoRAs were trained with one reference, or two as scene + subject)")
+        refs = refs[:EDIT_MAX_REFS]
+    w, h = edit_output_size(refs[0], width, height)
+    # One reference: where the user put it. Two: the order the LoRAs were trained in,
+    # the scene on the output's own grid and the subject beside it.
+    positions = [EDIT_REF_POSITION] if len(refs) == 1 else ["aligned", "beside"]
+    wanted, edit = _edit_lora_set()
+    saved = LORAS
+    LORAS = wanted
+    try:
+        img = generate_edit(refs, prompt, w, h, steps, seed, negative_prompt=negative,
+                            ref_positions=positions)
+        applied = list(_APPLIED_LORAS) + list(_APPLIED_LOKRS)
+        _APPLIED_EDIT_LORAS = [pw for pw in edit if pw in applied]
+    finally:
+        LORAS = saved
+    return img
 
 
 def load_pipe():

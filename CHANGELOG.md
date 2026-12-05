@@ -4,6 +4,23 @@ All notable changes to crispz-krea2. One versioned entry per feature.
 The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browser tab title.
 
 
+## Unreleased — Edit (references) tab
+
+- **Instruction editing in the UI** (2026-12-05): the **Edit (references)** tab of
+  crispz-moss comes to Krea 2. Ref 1 + an instruction prompt -> an edited image, through
+  the community Krea 2 edit LoRAs (`conradlocke/krea2-identity-edit`) and the
+  conditioning `cz_krea2_edit` builds for them. Two presets, *Identity edit v2* and
+  *General edit v2* (new `cz_edit_loras` registry, the family's shape): fetched from
+  Hugging Face on first use, or used in place when the file is already in a LoRA folder.
+  The edit LoRA is applied for the edit only and swapped back out on the next txt2img.
+  Options: reference placement (aligned keeps pose and framing, beside frees them),
+  output size from Ref 1 or from Settings, an optional Ref 2 (a subject placed into
+  Ref 1). Image number, Upscale after generate, the job queue and the metadata follow.
+  New config keys: `edit_ref_position`, `edit_size_from_settings`, `edit_max_edge`,
+  `edit_loras_dir`, `edit_loras`. `CAPABILITIES['edit']` is the switch;
+  `CAPABILITIES['omni']` stays false (no native Omni model) and the family CLI protocol
+  (`czp edit`) is not wired to it yet.
+
 ## Unreleased : performance presets and config.txt
 
 - **Extra folder lists on Linux** (2026-11-07, whole family): `loras_extra_dirs` and the

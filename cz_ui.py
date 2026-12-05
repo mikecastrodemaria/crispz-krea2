@@ -382,6 +382,15 @@ _CAP = getattr(cz_pipeline, "CAPABILITIES", {})
 HAS_IMG2IMG = bool(_CAP.get("img2img", True))
 HAS_INPAINT = bool(_CAP.get("inpaint", True))
 HAS_OMNI = bool(_CAP.get("omni", True))
+# Instruction editing through the community edit LoRAs (cz_krea2_edit + cz_edit_loras).
+# It reuses the family's reference tab and its routing in _ui_generate, under the name
+# crispz-moss / crispz-klein give it. REF_MODE is the label of that input mode, REF_TAG
+# the word used in file names, metadata and reports.
+HAS_EDIT = bool(_CAP.get("edit", False))
+EDIT_MODE = "Edit (references)"
+REF_MODE = EDIT_MODE if HAS_EDIT else "Reference (Omni)"
+REF_TAG = "edit" if HAS_EDIT else "omni"
+REF_LABEL = "Edit" if HAS_EDIT else "Omni"
 
 # Mutable state read live from cz_pipeline.* / cz_face.* (LORAS, FACESWAP_RESTORE,
 # CHECKPOINTS_DIR, GUIDANCE, _PROGRESS, _STOP, ...). app.py exposes these names as proxies
@@ -1021,6 +1030,109 @@ def _apply_loras(*vals):
             + " (applied on next run — no model reload).")
 
 
+def _edit_lora_choices():
+    """Labels of the edit-preset dropdown ('Name ✓' on disk, 'Name ⬇' to download).
+    Recomputed on every call: a download changes the label."""
+    import cz_edit_loras
+    idx = cz_edit_loras.local_index()          # a single disk walk for all the presets
+    return ["None"] + [cz_edit_loras.status_label(n, index=idx) for n in cz_edit_loras.names()]
+
+
+def _ui_edit_lora_apply(label, weight, progress=gr.Progress()):
+    """The edit preset's dropdown / weight -> cz_pipeline.set_edit_loras (downloads the
+    LoRA from the hub on the first selection). Returns (a dropdown update, a status)."""
+    import cz_edit_loras
+    name = cz_edit_loras.strip_label(label)
+    if not name or name == "None":
+        cz_pipeline.set_edit_loras([])
+        dflt = cz_edit_loras.default_preset()
+        return gr.update(), ("Edit LoRA: none picked -> "
+                             + (f"**{dflt}** is applied at its advised weight (or the edit "
+                                "LoRA of your own slots when there is one)." if dflt
+                                else "an edit LoRA must sit in a slot of Models > LoRA."))
+    try:
+        if not cz_edit_loras.is_downloaded(name):
+            progress(0.0, desc=f"Downloading {name} ({(cz_edit_loras.spec(name) or {}).get('repo', '')})...")
+        cz_pipeline.set_edit_loras([(name, float(weight))])
+    except Exception as e:
+        _log(f"edit LoRA apply failed: {e}")
+        return gr.update(), f"Edit LoRA error: {e}"
+    s = cz_edit_loras.spec(name) or {}
+    note = (f"Edit LoRA: **{name}**@{float(weight):g}. {s.get('note', '')}"
+            + (" Put the image to edit in **Ref 1**." if int(s.get("inputs", 1)) < 2 else "")
+            + (f"  \nExample prompt: *{s['prompt']}*" if s.get("prompt") else ""))
+    return gr.update(choices=_edit_lora_choices(),
+                     value=cz_edit_loras.status_label(name)), note
+
+
+def _ui_edit_lora_pick(label, weight, progress=gr.Progress()):
+    """A choice in the dropdown: applies the preset at ITS advised weight and moves the
+    slider there. The slider stays free afterwards (.release -> _ui_edit_lora_apply).
+    Returns (a dropdown update, a status, a slider update)."""
+    import cz_edit_loras
+    s = cz_edit_loras.spec(cz_edit_loras.strip_label(label))
+    preset_w = s.get("weight") if s else None
+    if preset_w is not None:
+        weight = float(preset_w)
+    dd, note = _ui_edit_lora_apply(label, weight, progress=progress)
+    return dd, note, (gr.update(value=weight) if preset_w is not None else gr.update())
+
+
+def _ui_edit_lora_prompt(label, current):
+    """The 'Use example prompt' button: puts the preset's example instruction into the
+    prompt (the default preset's when 'None' is picked)."""
+    import cz_edit_loras
+    s = (cz_edit_loras.spec(cz_edit_loras.strip_label(label))
+         or cz_edit_loras.spec(cz_edit_loras.default_preset()))
+    if not s or not s.get("prompt"):
+        return gr.update(value=current)
+    return gr.update(value=s["prompt"])
+
+
+def _ui_edit_generate(*args, progress=gr.Progress(track_tqdm=True)):
+    """The 'Edit' button of the Edit (references) tab: the same run as Generate, but forces
+    use_input=True and input_mode=REF_MODE (positions 4 and 6 of _ui_generate)
+    -> no need to tick Input Image nor to change the mode above."""
+    args = list(args)
+    args[4] = True
+    args[6] = REF_MODE
+    return _ui_generate(*args, progress=progress)
+
+
+def _ui_set_edit_size(on):
+    """UI: the 'Output size from Settings' checkbox of the Edit (references) tab. Sets
+    the state in cz_pipeline and remembers it (preferences.json)."""
+    v = cz_pipeline.set_edit_size_from_settings(bool(on))
+    try:
+        _save_prefs_keys({"edit_size_from_settings": bool(v)})
+    except Exception as e:
+        _log(f"edit output size: preference not saved ({e})")
+
+
+_EDIT_POS_LABELS = {"aligned": "Keep pose and framing (aligned)",
+                    "beside": "Free pose and framing (beside)"}
+
+
+def _ui_set_edit_ref_position(label):
+    """UI: the 'Reference placement' radio of the Edit (references) tab. Remembered."""
+    pos = next((k for k, v in _EDIT_POS_LABELS.items() if v == label), label)
+    v = cz_pipeline.set_edit_ref_position(pos)
+    try:
+        _save_prefs_keys({"edit_ref_position": v})
+    except Exception as e:
+        _log(f"edit reference position: preference not saved ({e})")
+
+
+def _ref_extra(n_refs):
+    """What the metadata says of a reference run, on top of the reference count: for an
+    edit, where a single reference sat (two references have a fixed layout)."""
+    extra = {"refs": int(n_refs)}
+    if HAS_EDIT:
+        extra["edit_ref_position"] = (cz_pipeline.EDIT_REF_POSITION if int(n_refs) == 1
+                                      else "aligned+beside")
+    return extra
+
+
 def _path_for_lora(name):
     if not name or name in ("None", "none", ""):
         return None
@@ -1154,6 +1266,10 @@ def _ui_civitai_lora_download(label, state, progress=gr.Progress()):
 
 def _ui_check_omni():
     return check_omni_available()
+
+
+def _ui_check_edit():
+    return cz_pipeline.check_edit_available()
 
 
 def _save_hf_token(token):
@@ -2060,7 +2176,13 @@ def _ui_generate(prompt, negative, styles, style_random, use_input, input_image,
             fp_i, fn_i = _apply_styles(p_i, n_i, chosen)
             return fp_i, fn_i, chosen
 
-        mode = "img2img/upscale" if (use_input and input_image is not None) else "txt2img"
+        # The reference mode is tested first, as the routing below does: an edit used to
+        # be logged as "txt2img" (no input image in the Upscale tab).
+        if use_input and input_mode == REF_MODE and (
+                HAS_EDIT or (cz_pipeline.OMNI_MODEL or "").strip()):
+            mode = REF_TAG
+        else:
+            mode = "img2img/upscale" if (use_input and input_image is not None) else "txt2img"
         _log(f"Generate ({mode})")
         _dbg(f"params: mode={mode} use_input={use_input} has_img={input_image is not None} "
              f"size={int(width)}x{int(height)} gen_steps={int(gen_steps)} n={int(image_number)} "
@@ -2070,12 +2192,13 @@ def _ui_generate(prompt, negative, styles, style_random, use_input, input_image,
         # A guard rail: Omni is only routed to when an Omni model is configured. Otherwise
         # (a stale UI in the browser, the mode left on Omni) we fall back to
         # txt2img/img2img instead of failing.
-        omni_ready = bool((cz_pipeline.OMNI_MODEL or "").strip())
-        if use_input and input_mode == "Reference (Omni)" and omni_ready:
+        omni_ready = bool((cz_pipeline.OMNI_MODEL or "").strip()) or HAS_EDIT
+        if use_input and input_mode == REF_MODE and omni_ready:
             refs = [r for r in [ref1, ref2, ref3, ref4] if r is not None]
             _dbg(f"omni: {len(refs)} ref(s), size={int(width)}x{int(height)}")
             if not refs:
-                return _done([], "Omni: add at least one reference image.")
+                return _done([], f"{REF_LABEL}: add at least one reference image"
+                                 + (" (the image to edit goes in Ref 1)." if HAS_EDIT else "."))
             # As in txt2img: an "Image number" batch (each image replays the
             # composition with seed+i, and the variants, wildcards and random style are
             # drawn again per image), then upscale and the detailer. Omni only made one
@@ -2093,15 +2216,15 @@ def _ui_generate(prompt, negative, styles, style_random, use_input, input_image,
                     _log(f"random style #{i + 1}: {picked_styles}")
                 t0 = time.time()
                 try:
-                    img = cz_pipeline.retry_on_oom("omni", generate_omni, refs, full_prompt,
+                    img = cz_pipeline.retry_on_oom(REF_TAG, generate_omni, refs, full_prompt,
                                                    full_negative, width, height, gen_steps, s)
                 except Exception as e:
                     _log(f"omni error: {e}")
                     # The images already produced stay displayed and saved.
-                    return _done(images, "  \n".join(notes + [f"Omni error: {e}{_vram_hint(e)}"]),
+                    return _done(images, "  \n".join(notes + [f"{REF_LABEL} error: {e}{_vram_hint(e)}"]),
                                  img_paths)
                 total_t += time.time() - t0
-                tag, gmode = "omni", "omni"
+                tag, gmode = REF_TAG, REF_TAG
                 if auto_upscale:
                     # The same chaining as in txt2img: Upscale (ESRGAN + refine), with
                     # no manual action.
@@ -2122,19 +2245,19 @@ def _ui_generate(prompt, negative, styles, style_random, use_input, input_image,
                         notes.append(f"[image {i + 1}: upscale skipped: {e}]")
                     else:
                         total_t += ut.get("esrgan", 0.0) + ut.get("refine", 0.0)
-                        tag, gmode, upscaled = "omni_upscaled", "omni+upscale", True
+                        tag, gmode, upscaled = REF_TAG + "_upscaled", REF_TAG + "+upscale", True
                         # Option: ALSO save the original Omni image (before the
                         # upscale).
                         if cz_pipeline._SAVE_PRE_UPSCALE and save_mode != "display":
                             try:
                                 pre_dst = build_output_path(
-                                    None, save_mode, output_dir, output_format, tag="omni",
+                                    None, save_mode, output_dir, output_format, tag=REF_TAG,
                                     seed=s, size=base_img.size, index=(i + 1 if n > 1 else 0))
                                 if pre_dst:
                                     save_image(base_img, pre_dst, output_format, meta=_gen_meta(
-                                        "omni", full_prompt, full_negative, s, gen_steps,
+                                        REF_TAG, full_prompt, full_negative, s, gen_steps,
                                         cz_pipeline.GUIDANCE, base_img.size,
-                                        styles=picked_styles, extra={"refs": len(refs)}))
+                                        styles=picked_styles, extra=_ref_extra(len(refs))))
                                     _dbg(f"saved pre-upscale: {pre_dst}")
                             except Exception as e:
                                 _dbg(f"pre-upscale save failed: {e}")
@@ -2166,7 +2289,7 @@ def _ui_generate(prompt, negative, styles, style_random, use_input, input_image,
                             save_image(img, omni_dst, output_format, meta=_gen_meta(
                                 gmode, full_prompt, full_negative, s, gen_steps,
                                 cz_pipeline.GUIDANCE, img.size, styles=picked_styles,
-                                extra={"refs": len(refs),
+                                extra={**_ref_extra(len(refs)),
                                        **source_meta([ref1, ref2, ref3, ref4], "ref_images")}))
                             _dbg(f"saved: {omni_dst}")
                     except Exception as e:
@@ -2181,7 +2304,7 @@ def _ui_generate(prompt, negative, styles, style_random, use_input, input_image,
             if not images:
                 return _done([], "Stopped before any image.")
             suffix = " (stopped)" if cz_pipeline._STOP else ""
-            rep = (f"{'omni+upscale' if upscaled else 'omni'} x{len(images)} - "
+            rep = (f"{REF_TAG + '+upscale' if upscaled else REF_TAG} x{len(images)} - "
                    f"**{images[0].size[0]}x{images[0].size[1]}** in **{total_t:.1f}s** "
                    f"from {len(refs)} ref(s){suffix}")
             return _done(images, "  \n".join([rep] + notes), img_paths)
@@ -2364,6 +2487,9 @@ def _q_model_state():
     return {"base_repo": cz_pipeline.BASE_REPO,
             "transformer": cz_pipeline.ZIMAGE_TRANSFORMER,
             "loras": list(cz_pipeline.LORAS),
+            "edit_loras": list(cz_pipeline.EDIT_LORAS),
+            "edit_ref_position": cz_pipeline.EDIT_REF_POSITION,
+            "edit_size_from_settings": bool(cz_pipeline.EDIT_SIZE_FROM_SETTINGS),
             "sampler": cz_pipeline.SAMPLER,
             "schedule": cz_pipeline.SCHEDULE,
             "text_encoder": cz_pipeline.TEXT_ENCODER}
@@ -2380,6 +2506,12 @@ def _q_restore_model_state(ms):
     if "text_encoder" in ms:
         cz_pipeline.set_text_encoder(ms.get("text_encoder") or "")
     set_loras([(p, w) for p, w in (ms.get("loras") or [])])
+    # The Edit tab's state: 'edit_loras' missing = a snapshot from before the tab ->
+    # we touch nothing.
+    if "edit_loras" in ms:
+        cz_pipeline.set_edit_loras([(p, w) for p, w in (ms.get("edit_loras") or [])])
+        cz_pipeline.set_edit_ref_position(ms.get("edit_ref_position") or "aligned")
+        cz_pipeline.set_edit_size_from_settings(ms.get("edit_size_from_settings", False))
     set_sampler(ms.get("sampler") or "euler")
     set_schedule(ms.get("schedule") or "sgm_uniform")
 
@@ -3627,9 +3759,10 @@ def build_ui():
         if p:
             _sample_urls[n] = "/gradio_api/file=" + os.path.abspath(p).replace("\\", "/")
     js_full = CZ_JS.replace("__MAP__", json.dumps(_sample_urls))
-    # Omni (multi-reference) is only offered when an Omni/Edit model is configured AND
-    # when the model family can edit. Krea 2 -> HAS_OMNI False, the tab does not show.
-    omni_on = bool((cz_pipeline.OMNI_MODEL or "").strip()) and HAS_OMNI
+    # The reference tab. Krea 2 has no native Omni/Edit pipeline (HAS_OMNI False), but it
+    # edits through the community edit LoRAs (HAS_EDIT): the tab then shows as
+    # "Edit (references)", the way crispz-moss does it.
+    omni_on = HAS_EDIT or (bool((cz_pipeline.OMNI_MODEL or "").strip()) and HAS_OMNI)
 
     with gr.Blocks(title=f"crispz-krea2 {APP_VERSION}", theme=gr.themes.Default(), css=FOOOCUS_CSS,
                    js=js_full, head=_ui_head()) as demo:
@@ -3739,7 +3872,7 @@ def build_ui():
                     auto_upscale_cb = gr.Checkbox(
                         value=bool(CONFIG.get("default_auto_upscale", False)),
                         scale=4,
-                        label="Upscale after generate — chain each txt2img or Reference (Omni) image through the "
+                        label=f"Upscale after generate — chain each txt2img or {REF_MODE} image through the "
                               + ("Upscale pipeline (ESRGAN + refine), no manual step"
                                  if HAS_IMG2IMG else
                                  "ESRGAN upscale (pure ESRGAN — Krea 2 has no refine "
@@ -3851,9 +3984,11 @@ def build_ui():
 
                 with gr.Group(visible=False) as input_group:
                     input_mode = gr.Radio(
-                        ["Upscale / img2img"] + (["Reference (Omni)"] if omni_on else []),
+                        ["Upscale / img2img"] + ([REF_MODE] if omni_on else []),
                         value="Upscale / img2img", label="Input mode", visible=omni_on,
-                        info="Reference (Omni) = compose from several reference images + prompt.")
+                        info=(f"{EDIT_MODE} = edit Ref 1 from an instruction prompt "
+                              "(the Edit tab below has its own button)." if HAS_EDIT else
+                              "Reference (Omni) = compose from several reference images + prompt."))
                     with gr.Tabs():
                         with gr.Tab("Upscale (ESRGAN)" if not HAS_IMG2IMG else "Upscale or img2img"):
                             # Krea 2: no img2img -> only the ESRGAN is left. The refine
@@ -4012,19 +4147,96 @@ def build_ui():
                                                  elem_id="cz_edit_generate")
                             inpaint_status = gr.Markdown("")
 
-                        with gr.Tab("Reference (Omni)", visible=omni_on):
-                            gr.Markdown("*Compose from up to 4 reference images + a prompt. "
+                        with gr.Tab(REF_MODE, visible=omni_on):
+                            # The same layout as crispz-moss (the .cz-omni-* CSS of
+                            # cz_assets): a header in 2 blocks (instructions + button | the
+                            # status), the references, then the controls in 2/3 - 1/3.
+                            with gr.Row(elem_classes="cz-omni-head", equal_height=False):
+                                with gr.Column(scale=3, min_width=340):
+                                    gr.Markdown(
+                                        "*Edit an image from an instruction: put it in **Ref 1** "
+                                        "(the result takes its ratio, unless **Output size from "
+                                        "Settings** below is ticked), write what you want in the "
+                                        "prompt, e.g. *The same person, sitting at a cafe terrace "
+                                        "in Paris*, then click **Edit** below (or Generate with "
+                                        "Input mode = Edit (references)). **Ref 2** is optional: "
+                                        "a subject to place into the scene of Ref 1. This runs a "
+                                        "community **Krea 2 edit LoRA** on the base model "
+                                        "(fetched once, about 1.8 GB; it carries its author's "
+                                        "own licence: read it before a client job). Krea 2 has "
+                                        "no edit pipeline of its own, so the whole picture is "
+                                        "redrawn: small texts and fine detail of the source can "
+                                        "change. Steps / guidance: Settings (8 steps, guidance 0 "
+                                        "on a Turbo checkpoint; a guidance above 0 obeys the "
+                                        "negative prompt and is about 3x slower).*"
+                                        if HAS_EDIT else
+                                        "*Compose from up to 4 reference images + a prompt. "
                                         "Set **Input mode = Reference (Omni)** above. "
                                         "Uses width/height/steps/guidance from Settings.*")
-                            with gr.Row():
-                                omni_check_btn2 = gr.Button("Check Omni model availability", size="sm")
-                                omni_status2 = gr.Markdown("")
-                            with gr.Row():
-                                ref1 = _crop_input("Ref 1", 220)
-                                ref2 = _crop_input("Ref 2", 220)
-                            with gr.Row():
-                                ref3 = _crop_input("Ref 3", 220)
-                                ref4 = _crop_input("Ref 4", 220)
+                                    omni_check_btn2 = gr.Button(
+                                        "Check edit LoRA availability" if HAS_EDIT
+                                        else "Check Omni model availability", size="sm")
+                                with gr.Column(scale=2, min_width=300):
+                                    omni_status2 = gr.Markdown("", elem_classes="cz-omni-status")
+                            # Ref 3 / Ref 4 are built (the handlers read them) but hidden
+                            # for an edit: the LoRAs read one reference, or two.
+                            with gr.Row(elem_classes="cz-omni-refs"):
+                                with gr.Column(min_width=300):
+                                    ref1 = _crop_input("Ref 1 (image to edit)" if HAS_EDIT
+                                                       else "Ref 1", 220)
+                                with gr.Column(min_width=300):
+                                    ref2 = _crop_input("Ref 2 (optional subject)" if HAS_EDIT
+                                                       else "Ref 2", 220)
+                                with gr.Column(min_width=300, visible=not HAS_EDIT):
+                                    ref3 = _crop_input("Ref 3", 220)
+                                with gr.Column(min_width=300, visible=not HAS_EDIT):
+                                    ref4 = _crop_input("Ref 4", 220)
+                            with gr.Row(elem_classes="cz-omni-controls", equal_height=False,
+                                        visible=HAS_EDIT):
+                                with gr.Column(scale=2, min_width=360):
+                                    edit_lora_dd = gr.Dropdown(
+                                        choices=_edit_lora_choices(), value="None",
+                                        label="Edit LoRA presets",
+                                        info="✓ = on disk, ⬇ = fetched from Hugging Face on first "
+                                             "use. An edit always runs with an edit LoRA: on "
+                                             "'None', the one of your own LoRA slots when there "
+                                             "is one, otherwise Identity edit v2. Identity = the "
+                                             "same person in a new scene; General = add, remove, "
+                                             "recolor, restyle. No trigger word: describe the "
+                                             "result.")
+                                    with gr.Row():
+                                        edit_lora_prompt_btn = gr.Button("Use example prompt", size="sm")
+                                        edit_lora_refresh_btn = gr.Button("Refresh presets", size="sm")
+                                with gr.Column(scale=1, min_width=260):
+                                    edit_lora_w = gr.Slider(cz_pipeline.LORA_WEIGHT_MIN,
+                                                            cz_pipeline.LORA_WEIGHT_MAX,
+                                                            value=1.0, step=0.05,
+                                                            label="Edit LoRA weight",
+                                                            elem_classes="cz-lora-weight")
+                                    edit_lora_status = gr.Markdown("", elem_classes="cz-omni-status")
+                            edit_pos_radio = gr.Radio(
+                                list(_EDIT_POS_LABELS.values()),
+                                value=_EDIT_POS_LABELS.get(cz_pipeline.EDIT_REF_POSITION,
+                                                           _EDIT_POS_LABELS["aligned"]),
+                                label="Reference placement (one reference)", visible=HAS_EDIT,
+                                info="Aligned = the source sits on the output's own grid: the "
+                                     "pose and the framing are kept, right for 'change this "
+                                     "detail' (outfit, background, colour). Beside = the "
+                                     "identity is kept but the pose and the framing are free, "
+                                     "right for 'the same person, doing something else'. With "
+                                     "two references the layout is fixed (Ref 1 aligned, Ref 2 "
+                                     "beside). Remembered.")
+                            omni_size_cb = gr.Checkbox(
+                                value=bool(cz_pipeline.EDIT_SIZE_FROM_SETTINGS), visible=HAS_EDIT,
+                                label="Output size from Settings",
+                                info="Off = the result takes Ref 1's ratio, at Ref 1's size "
+                                     f"capped to {cz_pipeline.EDIT_MAX_EDGE}px on its longest "
+                                     "side (`edit_max_edge`). On = the Width / Height and "
+                                     "Aspect ratio of Settings are used instead: a different "
+                                     "ratio works, the model reframes the source. Remembered.")
+                            omni_edit_btn = gr.Button("Edit (Ref 1 + prompt -> image)",
+                                                      variant="primary", visible=HAS_EDIT,
+                                                      elem_classes="cz-omni-edit-btn")
 
                         with gr.Tab("Face Swap"):
                             gr.Markdown("*Post-process: replace the face in the result with this "
@@ -4645,7 +4857,18 @@ def build_ui():
         omni_model_tb.change(lambda r: (set_omni_model(r), f"Omni model set: {r or '(none)'}")[1],
                              [omni_model_tb], [omni_status])
         omni_check_btn.click(_ui_check_omni, None, [omni_status])
-        omni_check_btn2.click(_ui_check_omni, None, [omni_status2])
+        omni_check_btn2.click(_ui_check_edit if HAS_EDIT else _ui_check_omni, None,
+                              [omni_status2])
+        # The Edit (references) tab: the preset (downloaded on its first selection), its
+        # weight, the example prompt. The Edit button and the two remembered options are
+        # wired further down, next to Generate (they share its inputs).
+        edit_lora_dd.input(_ui_edit_lora_pick, [edit_lora_dd, edit_lora_w],
+                           [edit_lora_dd, edit_lora_status, edit_lora_w])
+        edit_lora_w.release(_ui_edit_lora_apply, [edit_lora_dd, edit_lora_w],
+                            [edit_lora_dd, edit_lora_status])
+        edit_lora_prompt_btn.click(_ui_edit_lora_prompt, [edit_lora_dd, prompt], [prompt])
+        edit_lora_refresh_btn.click(lambda: gr.update(choices=_edit_lora_choices()),
+                                    None, [edit_lora_dd])
         ab_reindex_btn.click(_ui_ab_reindex,
                              [output_dir, ab_thumb_size, ab_quality, ab_blur, ab_gen_thumbs],
                              [ab_open_link, ab_status])
@@ -4736,6 +4959,9 @@ def build_ui():
                        history, auto_upscale_cb]
         _gen_outputs = [out, report, history, history_gallery]
         btn.click(_ui_generate, inputs=_gen_inputs, outputs=_gen_outputs)
+        omni_edit_btn.click(_ui_edit_generate, inputs=_gen_inputs, outputs=_gen_outputs)
+        omni_size_cb.change(_ui_set_edit_size, [omni_size_cb], None)
+        edit_pos_radio.change(_ui_set_edit_ref_position, [edit_pos_radio], None)
         if JOB_QUEUE_ENABLED:
             _q_panel = [queue_state, queue_sel, queue_md, queue_add_btn]
             queue_add_btn.click(_ui_queue_add, [*_gen_inputs, queue_state], _q_panel)

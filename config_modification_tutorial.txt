@@ -159,6 +159,33 @@ edit_fit_mode           Instruction editing: how a source image whose aspect rat
                         training-matched geometry. "crop" = center-crop to the target AR
                         then resize (v1/v1.1 legacy). Train/infer geometry must match: a
                         one-pixel difference here is enough to produce a band seam.
+edit_ref_position       Edit (references) tab: default of the "Reference placement" radio
+                        (the choice made in the UI is remembered in preferences.json and
+                        wins). "aligned" (default) = the source sits on the output's own
+                        grid, pose and framing are kept: right for changing a detail, an
+                        outfit, a background. "beside" = the identity is kept, the pose
+                        and the framing are free. Two references always run as Ref 1
+                        aligned + Ref 2 beside.
+edit_size_from_settings Edit (references) tab: default of the "Output size from Settings"
+                        checkbox (remembered in preferences.json). false (default) = the
+                        result takes Ref 1's ratio, at Ref 1's size capped by
+                        edit_max_edge. true = the Width / Height of Settings.
+edit_max_edge           Cap (pixels, default 1280) on the longest side of an edit that
+                        takes Ref 1's size. A larger source is scaled down to it, never
+                        up. An edit costs about twice the VRAM of a txt2img of the same
+                        size (the source tokens ride along): raise with care.
+edit_loras_dir          Folder the edit-LoRA presets are downloaded to on first use.
+                        Empty (default) = <loras_dir>/_hf-edit. A preset already in one
+                        of your LoRA folders under the same file name is used in place.
+edit_loras              Presets of the "Edit LoRA presets" dropdown. A dict:
+                          "My preset": {"repo": "user/repo", "weights": "file.safetensors",
+                                        "prompt": "example instruction", "weight": 1.0}
+                        adds or replaces one; "Identity edit v2": null removes a built-in
+                        one. Built-in: "Identity edit v2" and "General edit v2"
+                        (conradlocke/krea2-identity-edit, about 1.8 GB each; they carry
+                        their author's licence, read it before a client job). Only
+                        declare LoRAs trained for Krea 2 editing: any other LoRA makes
+                        the model ignore the source image.
                         Each slot = a dropdown + weight; all combine at generation.
 zimage_omni_model       HF repo id OR local diffusers folder of a Z-Image Omni/Edit
                         model (with a SigLIP encoder). REQUIRED for the Reference

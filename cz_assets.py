@@ -572,6 +572,22 @@ FOOOCUS_CSS = """
 .cz-lightbox img { max-width: 95vw; max-height: 95vh; object-fit: contain; }
 .cz-lightbox .cz-close { position: fixed; top: 14px; right: 26px; color: #fff;
   font-size: 44px; line-height: 1; cursor: pointer; font-weight: 300; }
+/* Edit (references) tab: airy blocks. Header = 2 columns (instructions + button |
+   status), the references side by side (the min_width of the Gradio columns = the
+   breakpoints), controls 2/3 - 1/3. The Gradio columns stack by themselves when the
+   width runs short: only the margins and the backgrounds are handled here. */
+.cz-omni-head, .cz-omni-controls {
+  gap: 16px !important; padding: 12px 16px; margin: 6px 0 10px;
+  border: 1px solid var(--border-color-primary); border-radius: 10px;
+  background: var(--block-background-fill); }
+.cz-omni-head .prose { padding: 4px 2px 8px; line-height: 1.5; }
+.cz-omni-status { min-height: 2.4em; padding: 10px 14px; border-radius: 8px;
+  background: var(--background-fill-secondary); border: 1px solid var(--border-color-primary);
+  word-break: break-word; }
+.cz-omni-status .prose { padding: 0; }
+.cz-omni-refs { gap: 12px !important; margin: 4px 0 10px; }
+.cz-omni-refs > .column { min-width: 300px; }
+.cz-omni-edit-btn { margin-top: 4px; }
 """
 
 
