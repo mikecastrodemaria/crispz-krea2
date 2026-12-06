@@ -57,6 +57,24 @@ EDIT_LORA_SPECS = {
 
 SUBDIR = "_hf-edit"
 
+# The INPAINT LoRA (cz_krea2_anypaint). Kept OUT of EDIT_LORA_SPECS on purpose: it is not
+# an Edit (references) preset -- its conditioning is another one, and picking it in that
+# tab's dropdown would run an edit the LoRA was never trained for. It shares the storage
+# and the download of the edit presets (spec / resolve / is_downloaded know it by name).
+INPAINT_PRESET = "AnyPaint"
+INPAINT_LORA_SPECS = {
+    INPAINT_PRESET: {
+        "repo": "yijunwang2/krea2-anypaint",
+        "weights": "krea2_anypaint_rank32.safetensors",
+        "adapter_name": "krea2-anypaint-rank32",
+        "inputs": 1, "base": "krea2",
+        "weight": 1.0,
+        "licence": "the Krea 2 Community License (LICENSE.pdf in the repo): read it before "
+                   "a client job.",
+        "note": "Mask inpainting and outpainting: white = painted, black = kept.",
+        "local_names": []},
+}
+
 
 def _apply_config_overrides(specs):
     """config 'edit_loras': a dict name -> spec (an addition/replacement) or null (a removal)."""
@@ -93,7 +111,7 @@ def spec(name):
     if name in SPECS:
         return SPECS[name]
     low = str(name).strip().lower()
-    for n, s in SPECS.items():
+    for n, s in list(SPECS.items()) + list(INPAINT_LORA_SPECS.items()):
         if n.lower() == low or s.get("adapter_name", "").lower() == low:
             return s
     return None
@@ -163,7 +181,8 @@ def resolve(name, download=True, progress=None):
     download=False, RuntimeError when the download fails."""
     s = spec(name)
     if s is None:
-        raise KeyError(f"unknown edit LoRA preset: {name!r} (known: {', '.join(SPECS)})")
+        known = ", ".join(list(SPECS) + list(INPAINT_LORA_SPECS))
+        raise KeyError(f"unknown edit LoRA preset: {name!r} (known: {known})")
     dst = local_path(name)
     if os.path.isfile(dst):
         return dst
@@ -289,6 +308,13 @@ def is_edit_path(path):
         if base in (c.lower() for c in _candidates(s)):
             return True
     return "edit" in base
+
+
+def is_inpaint_path(path):
+    """True when `path` is the inpaint LoRA's file (by its name)."""
+    base = os.path.basename(str(path or "")).lower()
+    return bool(base) and any(base in (c.lower() for c in _candidates(s))
+                              for s in INPAINT_LORA_SPECS.values())
 
 
 def catalog():

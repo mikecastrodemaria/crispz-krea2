@@ -515,30 +515,29 @@ def cli_main(argv=None):
                              "watermark, CPU only) then exit. No mark never means 'not AI'.")
     parser.add_argument("--reframe", metavar="W:H",
                         help="Reframe -i to a target aspect ratio (e.g. 16:9 / 9:16), then exit. "
-                             "NB Krea 2: only --reframe-fit cover works (no inpaint pipeline); "
-                             "contain raises the clear UnsupportedFeature message.")
+                             "contain outpaints the borders (AnyPaint LoRA), cover crops.")
     parser.add_argument("--reframe-fit", choices=["contain", "cover"], default="contain",
                         help="--reframe mode: contain = keep the whole image and OUTPAINT the "
-                             "borders (UNAVAILABLE on Krea 2); cover = fill the ratio then "
-                             "centre-crop (no generation, works here).")
+                             "borders (AnyPaint LoRA, downloaded on first use); cover = fill the "
+                             "ratio then centre-crop (no generation).")
     parser.add_argument("--expand", metavar="SIDES",
                         help="Directional outpaint of -i (left,right,top,bottom or 'all'). "
-                             "UNAVAILABLE on Krea 2 (no inpaint pipeline): raises the clear "
-                             "UnsupportedFeature message.")
+                             "Painted by the AnyPaint LoRA (downloaded on first use).")
     parser.add_argument("--expand-ratio", type=float, default=0.3, metavar="0.3",
                         help="Growth per side for --expand (fraction of the source size)")
     parser.add_argument("--inpaint-mask", metavar="PATH",
-                        help="Inpaint the WHITE area of this mask. UNAVAILABLE on Krea 2 "
-                             "(no inpaint pipeline): raises the clear UnsupportedFeature message.")
+                        help="Inpaint the WHITE area of this mask (AnyPaint LoRA, "
+                             "downloaded on first use). --prompt describes what to paint.")
     parser.add_argument("--inpaint-denoise", type=float, default=1.0, metavar="1.0",
-                        help="Inpaint strength for --inpaint-mask.")
+                        help="Inpaint strength for --inpaint-mask (1.0 = repaint from "
+                             "noise, lower = stay closer to the original pixels).")
     parser.add_argument("--force-ratio", metavar="W:H",
                         help="Force an aspect ratio on the Upscale INPUT before processing "
                              "(crop mode works on Krea 2). Also via config "
                              "'force_upscale_ratio' or env CZ_FORCE_RATIO.")
     parser.add_argument("--force-ratio-mode", choices=["crop", "extend"], default=None,
-                        help="crop = centre-crop (works on Krea 2, default); extend = outpaint "
-                             "the missing bands (UNAVAILABLE on Krea 2: no inpaint pipeline).")
+                        help="crop = centre-crop (default); extend = outpaint the missing "
+                             "bands (AnyPaint LoRA).")
     parser.add_argument("--faceswap-src", metavar="PATH",
                         help="Post-process: swap the face in the (txt2img/reframe) result with this "
                              "source face. Needs insightface + an inswapper model.")
@@ -740,8 +739,8 @@ def cli_main(argv=None):
         print(os.path.abspath(dst))
         return 0
 
-    # --expand / --inpaint-mask : they go through outpaint_directions / inpaint_run, which
-    # raise the clear UnsupportedFeature message on Krea 2 (no inpaint pipeline).
+    # --expand / --inpaint-mask : they go through outpaint_directions / inpaint_run
+    # (AnyPaint LoRA on the stock pipeline, see cz_krea2_anypaint).
     if args.expand:
         if not args.input or not os.path.isfile(args.input):
             parser.error("--expand requires -i <image>")

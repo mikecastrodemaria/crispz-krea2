@@ -1,5 +1,5 @@
-"""Unit tests for the forced-aspect-ratio radio on Krea 2: crop works, extend is
-gated out (no inpaint pipeline) but the config plumbing exists for family parity.
+"""Unit tests for the forced-aspect-ratio radio on Krea 2: crop is a centre crop, extend
+outpaints the missing bands through the AnyPaint LoRA (faked here: no GPU).
 
 Run:  .venv/Scripts/python tests/test_force_ratio.py
 """
@@ -30,15 +30,29 @@ def test_mode_setter_normalises():
         czp.FORCE_RATIO_MODE = old
 
 
-def test_extend_raises_unsupported():
-    # Krea 2 has no inpaint pipeline: the extend must fail with the clear
-    # UnsupportedFeature message, not an obscure crash.
-    raised = False
+def test_extend_outpaints_to_the_ratio():
+    # The bands are painted by _anypaint_fill (the AnyPaint LoRA): faked, so that what
+    # is checked is the geometry -- the result reaches the ratio and the source survives.
+    seen = []
+
+    def fill(image, mask, prompt, steps, strength, seed, label="Inpainting"):
+        assert image.size == mask.size and mask.getbbox() is not None
+        seen.append(image.size)
+        return Image.new("RGB", image.size, (0, 0, 255))
+
+    old = czp._anypaint_fill
+    czp._anypaint_fill = fill
     try:
-        czp._extend_to_ratio(Image.new("RGB", (512, 768)), 16, 9, "", 6, 1)
-    except Exception as e:
-        raised = "Krea 2" in str(e) or "inpaint" in str(e).lower()
-    assert raised, "extend with no inpaint pipeline must raise the clear message"
+        out = czp._extend_to_ratio(Image.new("RGB", (512, 768), (255, 0, 0)), 16, 9, "", 6, 1)
+    finally:
+        czp._anypaint_fill = old
+    assert seen, "extend must go through the AnyPaint fill"
+    assert abs(out.size[0] / out.size[1] - 16 / 9) < 0.08, out.size
+    cx, cy = out.size[0] // 2, out.size[1] // 2
+    r, g, b = out.getpixel((cx, cy))
+    assert r > 200 and b < 60, "the source must be kept in the centre"
+    r, g, b = out.getpixel((4, cy))
+    assert b > 200 and r < 60, "the added band must come from the fill"
 
 
 def test_ui_radio_mapping():
@@ -55,7 +69,7 @@ def test_ui_radio_mapping():
 
 if __name__ == "__main__":
     for fn in (test_crop_still_crops, test_mode_setter_normalises,
-               test_extend_raises_unsupported, test_ui_radio_mapping):
+               test_extend_outpaints_to_the_ratio, test_ui_radio_mapping):
         fn()
         print(f"OK {fn.__name__}")
     print("All force-ratio tests passed.")
