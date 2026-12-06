@@ -211,19 +211,30 @@ python app.py --remove-bg -i photo.jpg --save-mode local --output-dir out
 
 ## Reframe  — `--reframe W:H` (+ `--reframe-fit contain|cover`)
 
-NB Krea 2: **only `--reframe-fit cover` works** (plain crop, no diffusion). The
-`contain` mode, `--expand` and `--inpaint-mask` need an inpaint pipeline that Krea 2
-does not have — they exit with the clear UnsupportedFeature message.
+`contain` (default) keeps the whole image and outpaints the borders; `cover` fills the
+ratio then centre-crops (no generation). Outpaint and inpaint run through the AnyPaint
+LoRA (`yijunwang2/krea2-anypaint`, fetched into `loras_dir` on first use).
 
 ```bash
-# cover: fill the ratio then centre-crop — no generation, works on Krea 2
+# contain: outpaint the borders to 16:9
+python app.py --reframe 16:9 -i square.png --prompt "a wide mountain valley" -o out/wide.png
+# cover: fill the ratio then centre-crop — no generation
 python app.py --reframe 16:9 --reframe-fit cover -i square.png -o out/wide.png
+```
+
+## Outpaint / Inpaint  — `--expand SIDES`, `--inpaint-mask PATH`
+
+```bash
+# grow the canvas by 30% on the left and right
+python app.py --expand left,right -i in.png --prompt "a baroque ballroom" -o out/wider.png
+# repaint the WHITE area of the mask (same size as the image; it is thresholded at 50%)
+python app.py --inpaint-mask mask.png -i in.png --prompt "a blue glass sphere" -o out/edit.png
 ```
 
 ## Force aspect ratio on Upscale  — `--force-ratio W:H` (crop mode)
 
 ```bash
-# centre-crop the input to 2:3 before the ESRGAN upscale (extend is unavailable here)
+# centre-crop the input to 2:3 before the ESRGAN upscale (--force-ratio-mode extend outpaints instead)
 python app.py -i in.png --force-ratio 2:3 --factor 2 --save-mode local --output-dir out
 ```
 

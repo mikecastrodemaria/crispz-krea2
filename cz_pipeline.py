@@ -7,9 +7,11 @@ encoder family (Qwen3-VL), hence the choice of that base.
   - base txt2img -> Krea2Pipeline (Krea2Transformer2DModel, 12.9B)
 
 WHAT KREA 2 CANNOT DO (diffusers exposes NONE of these pipelines):
-  - img2img  -> no Krea2Img2ImgPipeline  => refine / upscale-refine unavailable
-  - inpaint  -> no Krea2InpaintPipeline  => inpaint / outpaint / reframe unavailable
+  - img2img  -> no Krea2Img2ImgPipeline  => refine / upscale-refine / harmonize unavailable
   - instruction editing through a KREA model  => Krea ships no Qwen-Image-Edit equivalent
+INPAINT / OUTPAINT / REFRAME(contain): no Krea2InpaintPipeline either, but the AnyPaint
+LoRA (cz_krea2_anypaint, loaded on demand by _anypaint_fill) paints a masked area on the
+stock txt2img pipeline.
 Those capabilities are declared in CAPABILITIES below; cz_ui uses it to HIDE the
 corresponding tabs/controls, and get_pipe() raises UnsupportedFeature as a safety net
 (CLI, API, direct calls).
@@ -83,7 +85,9 @@ DEFAULT_OMNI_REPO = None
 CAPABILITIES = {
     "txt2img": True,
     "img2img": False,   # no Krea2Img2ImgPipeline  -> refine, upscale-refine, harmonize
-    "inpaint": False,   # no Krea2InpaintPipeline  -> inpaint, outpaint, reframe(contain)
+    "inpaint": True,    # no Krea2InpaintPipeline either, but the AnyPaint LoRA paints a
+                        # mask on the txt2img pipeline (cz_krea2_anypaint): inpaint,
+                        # outpaint, reframe(contain). Fetched on its first use.
     "omni": False,      # no native edit / Omni pipeline (no Qwen-Image-Edit equivalent)
     "edit": True,       # instruction editing through the community edit LoRAs
                         # (cz_krea2_edit + cz_edit_loras): the Edit (references) tab
@@ -500,12 +504,12 @@ def _quant_config():
 # 'force_upscale_ratio'.
 FORCE_RATIO = (os.environ.get("CZ_FORCE_RATIO") or CONFIG.get("force_upscale_ratio") or "").strip()
 # How to reach the forced ratio: 'crop' = a center crop (loses the edges, the
-# default), 'extend' = outpaints the missing bands. Krea 2 note: no inpaint pipeline ->
-# 'extend' raises the clear UnsupportedFeature message (the UI only offers Off/Crop).
+# default), 'extend' = outpaints the missing bands (AnyPaint LoRA, see
+# _extend_to_ratio).
 FORCE_RATIO_MODE = (os.environ.get("CZ_FORCE_RATIO_MODE")
                     or CONFIG.get("force_ratio_mode") or "crop").strip().lower()
-# Seam-blending pass of the extend mode (moot as long as Krea 2 has no inpaint, kept
-# for config parity with the family). 0 = off.
+# Seam-blending pass of the extend mode: an img2img pass, which Krea 2 does not have ->
+# read for config parity with the family but unused here. 0 = off.
 try:
     EXTEND_DENOISE = float(CONFIG.get("force_ratio_extend_denoise", 0.22) or 0.0)
 except Exception:
@@ -3628,9 +3632,9 @@ _UNSUPPORTED_MSG = {
     "img2img": ("Refine / upscale-refine / harmonize are unavailable with Krea 2: "
                 "diffusers exposes no Krea2Img2ImgPipeline. ESRGAN-only upscaling still "
                 "works (it never goes through the diffusion model)."),
-    "inpaint": ("Inpaint / Outpaint / Reframe(contain) are unavailable with Krea 2: "
-                "diffusers exposes no Krea2InpaintPipeline. Reframe in 'cover' mode (a "
-                "plain crop, no diffusion) still works."),
+    "inpaint": ("Inpaint / Outpaint / Reframe(contain) are unavailable: they need the "
+                "AnyPaint LoRA (yijunwang2/krea2-anypaint), which could not be applied. "
+                "Reframe in 'cover' mode (a plain crop, no diffusion) still works."),
     "omni": ("Instruction editing is unavailable: Krea 2 has no editing model equivalent "
              "to Qwen-Image-Edit."),
 }
@@ -3910,7 +3914,7 @@ def set_force_ratio(spec):
 
 
 def set_force_ratio_mode(mode):
-    """'crop' (centre crop) or 'extend' (outpaint -- not available on Krea 2)."""
+    """'crop' (centre crop) or 'extend' (outpaint the missing bands)."""
     global FORCE_RATIO_MODE
     FORCE_RATIO_MODE = "extend" if str(mode or "").strip().lower() == "extend" else "crop"
     _log(f"force ratio mode -> {FORCE_RATIO_MODE}")
@@ -3947,9 +3951,7 @@ def _crop_to_ratio(image, ratio_w, ratio_h):
 
 def _extend_to_ratio(image, ratio_w, ratio_h, prompt, steps, seed):
     """Brings the image to the target ratio by EXTENDING it (outpaint) instead of
-    cropping. On Krea 2 there is NO inpaint pipeline: outpaint_directions raises the clear
-    UnsupportedFeature message. Kept for code parity with the family (the UI does not offer
-    this mode here; only a force_ratio_mode='extend' in the config leads to it)."""
+    cropping. The added bands are painted by the AnyPaint LoRA (outpaint_directions)."""
     image = image.convert("RGB")
     w, h = image.size
     target = float(ratio_w) / float(ratio_h)
@@ -3987,33 +3989,126 @@ def _reframe_canvas(image, ratio_w, ratio_h, overlap=8):
     return canvas, mask, nw, nh
 
 
+def _anypaint_fill(image, mask, prompt, steps, strength, seed, label="Inpainting"):
+    """Paints the white area of `mask` in `image` (both at the WORKING size, multiples of
+    16) and returns the raw result at that size. The engine of inpaint, outpaint and
+    reframe(contain) on Krea 2: the AnyPaint LoRA on the txt2img pipeline, with the
+    conditioning cz_krea2_anypaint builds.
+
+    The LoRA is applied HOT for this call only, on top of the user's slots (a style LoRA
+    stays active), and the slots are restored afterwards -- the next txt2img swaps it back
+    out (PEFT hot-swap, no model reload). It is downloaded on its first use."""
+    global LORAS
+    import cz_edit_loras
+    import cz_krea2_anypaint
+    name = cz_edit_loras.INPAINT_PRESET
+    path = cz_edit_loras.resolve(name, progress=_progress)
+    weight = float((cz_edit_loras.spec(name) or {}).get("weight", 1.0))
+    # An EDIT LoRA left in a slot reads RoPE frame 1 as "the source to edit", which is
+    # where the inpaint reference sits: the two conditionings would fight. It sits out.
+    dropped = [p for p, _w in LORAS if cz_edit_loras.is_edit_path(p)]
+    if dropped:
+        _log("inpaint: edit LoRA left out for this call: "
+             + ", ".join(os.path.basename(p) for p in dropped))
+    saved = LORAS
+    LORAS = [pw for pw in saved if pw[0] != path and pw[0] not in dropped] + [(path, weight)]
+    try:
+        pipe = get_pipe("inpaint")
+        if (path, weight) not in _APPLIED_LORAS:
+            raise UnsupportedFeature(
+                f"Inpaint needs the AnyPaint LoRA and it could not be applied "
+                f"({os.path.basename(path)}): see the log above. Without it Krea 2 has "
+                f"never learned to read a mask and would return an unrelated image.")
+        prepared = cz_krea2_anypaint.prepare(image, mask)
+        w, h = prepared.canvas_size
+        _warn = step_lora_warning(steps, GUIDANCE)
+        if _warn:
+            _log("WARNING: " + _warn)
+
+        def _cb(i, total):
+            _progress(0.1 + 0.85 * (i + 1) / max(1, total), f"{label} step {i + 1}/{total}")
+
+        _set_slicing(pipe, max(w, h))
+        out = retry_on_oom(
+            "inpaint", cz_krea2_anypaint.generate,
+            pipe, prepared, prompt or "", int(steps), _make_generator(seed),
+            guidance_scale=GUIDANCE, strength=float(strength), callback=_cb)
+    finally:
+        LORAS = saved
+    if DEVICE == "cuda":
+        _dbg(f"VRAM peak: alloc={torch.cuda.max_memory_allocated()/1024**3:.2f} Go | "
+             f"reserved={torch.cuda.max_memory_reserved()/1024**3:.2f} Go")
+    return out
+
+
+# The smallest area an inpaint crop is worked at: a 300 px crop painted at 300 px is far
+# below the model's training zone and comes out soft, so small crops are enlarged for the
+# diffusion and scaled back down when they are put back.
+INPAINT_MIN_PX = 768 * 768
+
+
+def _inpaint_crop_box(mask, size):
+    """The (x0, y0, x1, y1) region an inpaint is worked on: the painted area plus room
+    around it (half its longest side, 96 px at least, on each side), clamped to the
+    image. The model then spends its ~1 MP on the area that changes instead of the whole
+    picture, and still sees enough of the surroundings to match them. The whole image when
+    the box would cover most of it anyway, or when the mask is empty."""
+    w, h = size
+    bbox = mask.convert("L").point(lambda v: 255 if v > 127 else 0).getbbox()
+    if bbox is None:
+        return (0, 0, w, h)
+    x0, y0, x1, y1 = bbox
+    pad = max(96, int(round(0.5 * max(x1 - x0, y1 - y0))))
+    box = (max(0, x0 - pad), max(0, y0 - pad), min(w, x1 + pad), min(h, y1 + pad))
+    if (box[2] - box[0]) * (box[3] - box[1]) >= 0.8 * w * h:
+        return (0, 0, w, h)
+    return box
+
+
+def _inpaint_work_res(image, mask, min_px=INPAINT_MIN_PX, max_px=None):
+    """(image, mask) at the size the diffusion runs at, + the size to scale the result
+    back to. Bounded to [min_px, max_px] pixels, multiples of 32 (see _cap_work_res)."""
+    max_px = MODEL_TARGET_PX if max_px is None else max_px
+    w, h = image.size
+    if w * h >= min_px:
+        return _cap_work_res(image, mask, max_px)
+    s = (min_px / float(w * h)) ** 0.5
+    ww, wh = round_to_multiple(int(w * s), 32), round_to_multiple(int(h * s), 32)
+    return (image.resize((ww, wh), Image.LANCZOS), mask.resize((ww, wh), Image.NEAREST),
+            (w, h))
+
+
 @_gpu_serial
 def inpaint_run(background, mask, prompt, steps, denoise, seed):
-    """Inpaint: regenerates the white area of the mask according to the prompt
-    (ZImageInpaintPipeline). background + mask = PIL (L: white = to change)."""
+    """Inpaint: regenerates the white area of the mask according to the prompt (the
+    AnyPaint LoRA, see _anypaint_fill). background + mask = PIL (L: white = to change).
+
+    Only a crop around the painted area goes through the diffusion (_inpaint_crop_box),
+    at ~1 MP; it is then put back into the untouched original with a feathered join."""
     orig = background.convert("RGB")
-    full_mask = mask
-    # Diffusion bounded to ~1 MP (the model's sweet spot), then recomposed at full
-    # resolution.
-    bg, work_mask, orig_size = _cap_work_res(orig, mask)
+    full_mask = mask.convert("L")
+    if full_mask.size != orig.size:
+        full_mask = full_mask.resize(orig.size, Image.NEAREST)
+    box = _inpaint_crop_box(full_mask, orig.size)
+    crop, crop_mask = orig.crop(box), full_mask.crop(box)
+    bg, work_mask, crop_size = _inpaint_work_res(crop, crop_mask)
     w, h = bg.size
-    pipe = get_pipe("inpaint")
-    _log(f"inpaint: work {w}x{h} (orig {orig_size[0]}x{orig_size[1]}), {int(steps)} steps, "
+    _log(f"inpaint: work {w}x{h} (crop {crop_size[0]}x{crop_size[1]} of "
+         f"{orig.size[0]}x{orig.size[1]}), {int(steps)} steps, "
          f"strength {float(denoise):.2f}, cfg {GUIDANCE:.1f} ...")
     _progress(0.1, "Inpainting...")
-    _set_slicing(pipe, max(w, h))
     t0 = time.time()
-    out = _qwen_call(pipe, prompt=prompt or "", image=bg, mask_image=work_mask,
-                     strength=float(denoise), num_inference_steps=int(steps),
-                     generator=_make_generator(seed), **_cfg(None)).images[0]
+    out = _anypaint_fill(bg, work_mask, prompt, steps, denoise, seed)
     # Recompose: outside the mask keeps the full resolution; the join is feathered.
-    out = _composite_back(out, orig, full_mask, orig_size,
-                          feather=max(2, int(min(orig_size) * 0.01)))
+    patch = _composite_back(out, crop, crop_mask, crop_size,
+                            feather=max(2, int(min(crop_size) * 0.01)))
+    result = orig.copy()
+    result.paste(patch, box[:2])
     _log(f"inpaint done in {time.time() - t0:.1f}s")
     gc.collect()
     if DEVICE == "cuda":
         torch.cuda.empty_cache()
-    return out
+    return result
 
 
 # The Z-Image model's "sweet spot" target resolution (~1 MP, like the txt2img ratios).
@@ -4046,19 +4141,45 @@ def _cap_work_res(image, mask, max_px=MODEL_TARGET_PX):
     return img_w, msk_w, (w, h)
 
 
+def _join_mask(mask, feather, seam_px):
+    """The blend mask of _composite_back: white = the generated pixel, black = the
+    original, greys = a mix. `mask` is the binary painted area (L, final resolution).
+
+    feather : the blur radius (px) the caller asks for.
+    seam_px : how far OUTSIDE the painted area the model was free to redraw, in final
+              pixels (cz_krea2_anypaint.SEAM_PX scaled to this resolution). Inside that
+              band the generated image already joins the original; at its outer edge it
+              IS the original (the kept tokens are restored at every step).
+    """
+    if not feather or feather <= 0:
+        return mask
+    from PIL import ImageFilter
+    import cz_krea2_anypaint
+    # The transition is centred in the MIDDLE of the redrawn band, not on the edge of the
+    # painted area: cutting on that edge shows as a line, because the model was free to
+    # drift from the original there. A Gaussian spreads over ~2 radii on each side, so a
+    # radius of a quarter of the band keeps the whole blend inside it.
+    grow = int(round(seam_px / 2.0))
+    if grow >= 1:
+        binary = np.asarray(mask, dtype=np.uint8) > 127
+        mask = Image.fromarray(
+            np.where(cz_krea2_anypaint._dilate(binary, grow), 255, 0).astype(np.uint8), mode="L")
+    return mask.filter(ImageFilter.GaussianBlur(max(1.0, seam_px / 4.0)))
+
+
 def _composite_back(result, original, mask, orig_size, feather=0):
     """Recomposes at the original resolution: the masked area (white) comes from `result`
     (scaled back up to orig_size), the rest from `original` -> everything outside the mask
     keeps the starting image's full resolution. `feather` (px) blurs the mask to blend the
-    join (a gradual original <-> generated transition, no hard line)."""
+    join (a gradual original <-> generated transition, no hard line; see _join_mask)."""
+    import cz_krea2_anypaint
+    seam_px = cz_krea2_anypaint.SEAM_PX * orig_size[0] / float(max(1, result.size[0]))
     if result.size != orig_size:
         result = result.resize(orig_size, Image.LANCZOS)
     if original.size != orig_size:
         original = original.resize(orig_size, Image.LANCZOS)
     m = (mask.resize(orig_size, Image.NEAREST) if mask.size != orig_size else mask).convert("L")
-    if feather and feather > 0:
-        from PIL import ImageFilter
-        m = m.filter(ImageFilter.GaussianBlur(float(feather)))
+    m = _join_mask(m, feather, seam_px)
     return Image.composite(result, original.convert("RGB"), m)
 
 
@@ -4101,17 +4222,14 @@ def reframe(image, ratio_w, ratio_h, fit, prompt, steps, seed, strength=1.0):
         [ox + overlap, oy + overlap, ox + rw2 - overlap, oy + rh2 - overlap], fill=0)
     blur_r = max(8, int(min(nw, nh) * 0.03))
     canvas = Image.composite(canvas.filter(ImageFilter.GaussianBlur(blur_r)), canvas, mask)
-    pipe = get_pipe("inpaint")
     _log(f"reframe contain (outpaint): {w}x{h} -> {nw}x{nh}, {int(steps)} steps, "
          f"strength {float(strength):.2f}, cfg {GUIDANCE:.1f} ...")
     _progress(0.1, f"Reframe -> {nw}x{nh}...")
-    _set_slicing(pipe, max(nw, nh))
     t0 = time.time()
-    out = _qwen_call(pipe, prompt=prompt or "", image=canvas, mask_image=mask,
-                     strength=float(strength), num_inference_steps=int(steps),
-                     generator=_make_generator(seed), **_cfg(None)).images[0]
-    if out.size != (nw, nh):
-        out = out.resize((nw, nh), Image.LANCZOS)
+    out = _anypaint_fill(canvas, mask, prompt, steps, strength, seed, label="Reframe")
+    # The original pixels come back as they were (the raw decode went through the VAE).
+    out = _composite_back(out, canvas, mask, (nw, nh),
+                          feather=max(4, int(min(nw, nh) * 0.015)))
     _log(f"reframe done in {time.time() - t0:.1f}s")
     gc.collect()
     if DEVICE == "cuda":
@@ -4170,16 +4288,13 @@ def outpaint_directions(image, mask, directions, prompt, steps, seed, strength=1
     # original image) keeps its full resolution, only the added edges are generated.
     work_img, work_mask, _ = _cap_work_res(canvas, mask_img)
     w2, h2 = work_img.size
-    pipe = get_pipe("inpaint")
     _log(f"outpaint {sorted(dirs)}: {image.size[0]}x{image.size[1]} -> "
          f"{full_size[0]}x{full_size[1]} (work {w2}x{h2}), {int(steps)} steps, "
          f"cfg {GUIDANCE:.1f} ...")
     _progress(0.1, f"Outpaint -> {full_size[0]}x{full_size[1]}...")
-    _set_slicing(pipe, max(w2, h2))
     t0 = time.time()
-    out = _qwen_call(pipe, prompt=prompt or "", image=work_img, mask_image=work_mask,
-                     strength=float(strength), num_inference_steps=int(steps),
-                     generator=_make_generator(seed), **_cfg(None)).images[0]
+    out = _anypaint_fill(work_img, work_mask, prompt, steps, strength, seed,
+                         label="Outpaint")
     out = _composite_back(out, canvas, mask_img, full_size,
                           feather=max(4, int(min(full_size) * 0.015)))
     _log(f"outpaint done in {time.time() - t0:.1f}s")

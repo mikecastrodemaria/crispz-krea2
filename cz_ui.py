@@ -381,10 +381,10 @@ from cz_pipeline import (  # noqa: E402,F401
 # pipeline does not exist, rather than showing them and letting the user run into an
 # error on click.
 #
-# Krea 2: no Krea2Img2ImgPipeline nor Krea2InpaintPipeline in diffusers ->
-# refine, upscale-refine, harmonize, inpaint, outpaint and reframe(contain) are out of
-# the game. The ESRGAN upscale stays available (it does not go through the diffusion
-# model).
+# Krea 2: no Krea2Img2ImgPipeline in diffusers -> refine, upscale-refine and harmonize
+# are out of the game. The ESRGAN upscale stays available (it does not go through the
+# diffusion model). Inpaint / outpaint / reframe(contain) have no stock pipeline either
+# but run through the AnyPaint LoRA (cz_krea2_anypaint) -> HAS_INPAINT is true.
 #
 # The components are KEPT (merely hidden) so as not to have to rewire the handlers:
 # their values are forced to a no-op (e.g. refine unticked) so that the code paths that
@@ -1356,7 +1356,7 @@ def _set_aspect(name):
 def _ui_set_force_ratio(mode, aspect_name):
     """UI: the forced ratio for Upscale/img2img. 'Off' -> the native ratio is preserved;
     'Crop to fit' -> a center crop to the chosen Aspect ratio;
-    'Extend (outpaint)' -> extends the image to the ratio (absent on Krea 2: no inpaint).
+    'Extend (outpaint)' -> extends the image to the ratio (outpaint, AnyPaint LoRA).
     Sets the state in cz_pipeline."""
     m = str(mode or "Off").strip().lower()
     set_force_ratio("" if m.startswith("off") else _aspect_resolve(aspect_name))
@@ -1657,7 +1657,7 @@ def _ui_edit(mode, editor_value, dirs, ratio, fit, auto_describe, harmonize, har
         # Harmonize: a light img2img pass (a Z-Image refine, no ESRGAN) over the WHOLE
         # final image -> unifies grain/light/joins and erases the "added area" look. A low
         # denoise (~0.2) so as not to reinvent the subject.
-        if harmonize and float(harmonize_denoise) > 0.001:
+        if harmonize and HAS_IMG2IMG and float(harmonize_denoise) > 0.001:
             try:
                 progress(0.9, desc="Harmonizing (img2img refine)...")
                 hd = float(harmonize_denoise)
@@ -4124,10 +4124,10 @@ def build_ui():
                             rembg_status = gr.Markdown("*Local (rembg). Output = transparent PNG. "
                                                        "First use downloads the u2net model.*")
 
-                        # Krea 2: no Krea2InpaintPipeline at all in diffusers -> the whole tab
-                        # (Brush / Expand sides / Reframe-contain) has no engine. Hidden rather
-                        # than shown-then-error. The components are still built so as not to
-                        # break the wiring of the handlers further down.
+                        # Krea 2: no Krea2InpaintPipeline in diffusers; the tab runs on the
+                        # AnyPaint LoRA (cz_pipeline._anypaint_fill). Harmonize is an img2img
+                        # pass -> hidden as long as HAS_IMG2IMG is false (the components are
+                        # still built so as not to break the wiring of the handlers).
                         with gr.Tab("Inpaint / Outpaint", visible=HAS_INPAINT):
                             gr.Markdown("*One editor for everything: **Brush** = inpaint the painted "
                                         "area · **Expand sides** = outpaint Left/Right/Top/Bottom · "
@@ -4165,7 +4165,7 @@ def build_ui():
                                 0.3, 1.0, value=0.85, step=0.05, label="Strength",
                                 info="Inpaint/outpaint denoise. Outpaint & reframe: ~0.8 keeps the "
                                      "edge colors (best blend), ~1.0 = more new detail.")
-                            with gr.Row():
+                            with gr.Row(visible=HAS_IMG2IMG):
                                 edit_harmonize = gr.Checkbox(
                                     value=False, label="Harmonize (final img2img pass)",
                                     info="Light img2img refine over the whole result -> unifies "
@@ -4345,8 +4345,7 @@ def build_ui():
                                              value=_aspect_resolve(CONFIG.get(
                                                  "default_aspect_ratio", "1024 x 1024  (1:1)")),
                                              label="Aspect ratio")
-                        # Extend (outpaint) requires the inpaint pipeline -> absent on Krea 2:
-                        # the radio only offers Off/Crop (the same UX as the family otherwise).
+                        # Extend (outpaint) requires inpaint (AnyPaint LoRA on Krea 2).
                         _fr_choices = ["Off", "Crop to fit"] + (
                             ["Extend (outpaint)"] if HAS_INPAINT else [])
                         force_ratio_cb = gr.Radio(

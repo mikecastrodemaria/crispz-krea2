@@ -66,9 +66,11 @@ OPS = ("caps", "gen", "upscale", "edit", "inpaint")
 
 # What this MODEL FAMILY can do at all (diffusers pipelines that exist for
 # it). Static on purpose: `caps` must answer without importing the pipeline
-# (torch). Krea 2 has no img2img / inpaint pipeline -> variation (upscale
-# with factor 1) and inpaint are refused with exit 3, never faked.
-FAMILY_CAPS = {"img2img": False, "inpaint": False}
+# (torch). Krea 2 has no img2img pipeline -> variation (upscale with
+# factor 1) is refused with exit 3, never faked. Inpaint has no diffusers
+# pipeline either but runs through the AnyPaint LoRA (cz_krea2_anypaint),
+# fetched on its first use.
+FAMILY_CAPS = {"img2img": False, "inpaint": True}
 
 # Spec fields known to the protocol (v1). An unknown field is a warning,
 # never an error: a spec written for another family tool must go through.

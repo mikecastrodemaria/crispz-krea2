@@ -11,13 +11,14 @@ contre Qwen2.5-VL) et l'alignement des dimensions sur 16.
 ## Ce que ce fork ne sait PAS faire
 
 diffusers n'expose qu'un seul pipeline Krea 2 : `Krea2Pipeline` (txt2img). Il n'y a
-ni `Krea2Img2ImgPipeline` ni `Krea2InpaintPipeline`.
+ni `Krea2Img2ImgPipeline` ni `Krea2InpaintPipeline`. L'inpaint passe par la LoRA
+AnyPaint (`cz_krea2_anypaint`), sur le pipeline txt2img.
 
 | Fonction | État |
 |---|---|
 | `generate` (txt2img) | OK |
 | `process_one`, `txt2img_run(upscale=True)`, `_refine_whole`, `_refine_tiled`, `load_pipe` | `UnsupportedFeature` (img2img) |
-| `inpaint_run`, `reframe(contain)`, `outpaint`, `outpaint_directions` | `UnsupportedFeature` (inpaint) |
+| `inpaint_run`, `reframe(contain)`, `outpaint_directions`, `_extend_to_ratio` | OK — LoRA AnyPaint (`_anypaint_fill`), téléchargée au premier usage |
 | `generate_omni` | `UnsupportedFeature` (pas de modèle d'édition) |
 | ESRGAN (`cz_esrgan`) | OK — indépendant de la diffusion |
 | LoRA | OK — `Krea2Transformer2DModel` hérite de `PeftAdapterMixin` |

@@ -36,11 +36,11 @@ SwarmUI. On top of crispz's upscaler it adds:
   CSVs (downloaded once into `tags/`; drop any `.csv` there to add a source) merged with
   your local `__wildcards__`. Dropdown under the caret, ↑/↓ + Tab/Enter, Escape;
   popularity-ranked, indexed (~sub-ms per keystroke).
-- **Inpaint / Outpaint / Reframe: absent from Krea 2.** diffusers has no
-  `Krea2InpaintPipeline`, so the whole tab (Brush, Expand sides, Reframe-Contain) has no
-  engine and is hidden rather than shown-then-failing. Reframe-**Cover** (a centre crop)
-  still works, since it is pure geometry. The three modes work in crispz-studio,
-  crispz-krea, crispz-qwen-edit and crispz-klein.
+- **Inpaint / Outpaint / Reframe** through the
+  [AnyPaint LoRA](https://huggingface.co/yijunwang2/krea2-anypaint): diffusers has no
+  `Krea2InpaintPipeline`, so the tab (Brush, Expand sides, Reframe-Contain) builds the
+  LoRA's conditioning on the stock pipeline. The LoRA (229 MB) is fetched on first use.
+  See [Inpaint / Outpaint](#inpaint--outpaint--the-anypaint-lora).
 - **Remove Background** (rembg) and **Face Swap** with optional **GFPGAN restore**.
 - **🔧 Auto face detailer: absent from Krea 2.** The detailer re-refines every face in
   img2img, which needs the pipeline Krea 2 does not have, so the box is hidden.
@@ -62,8 +62,8 @@ SwarmUI. On top of crispz's upscaler it adds:
   then loads through the normal quantized path. First selection converts
   (minutes); next loads are normal. SVDQuant/NVFP4 remain unsupported.
 - **Force aspect ratio on Upscale/img2img** (Settings > Aspect ratio): radio
-  **Off** / **Crop to fit** (centre-crop, Fooocus-style). The family's **Extend
-  (outpaint)** mode is hidden here: Krea 2 has no inpaint pipeline.
+  **Off** / **Crop to fit** (centre-crop, Fooocus-style) / **Extend (outpaint)** (the
+  missing bands are painted by the AnyPaint LoRA).
 - **Presets (Fooocus-style)** (Settings > ⭐ Presets): **save / load / update / delete**
   presets — a preset bundles prompt, styles, size, steps/CFG, sampler, checkpoint,
   transformer + LoRAs, and **Load** switches the model/LoRAs too. Stored in `presets/*.json`.
@@ -179,8 +179,9 @@ name/port) — this file is **gitignored**, never committed. Copy
 config). Needs `cloudflared` (`winget install --id Cloudflare.cloudflared`).
 
 > Roadmap status: **Phase 3** (FaceSwap) is implemented and works. Omni
-> multi-reference, img2img and inpaint are **not** on this fork's roadmap: the
-> pipelines do not exist for Krea 2 in diffusers. For a reference image, use
+> multi-reference and img2img are **not** on this fork's roadmap: the
+> pipelines do not exist for Krea 2 in diffusers (inpaint runs through the AnyPaint
+> LoRA instead). For a reference image, use
 > crispz-klein (native multi-reference) or crispz-studio / crispz-krea (img2img).
 > See the parent crispz repo for the upscale internals.
 
@@ -306,7 +307,7 @@ prompts, the Omni / FaceSwap model paths, etc.).
   is still honored. The Ollama transport uses `127.0.0.1` (a `localhost` URL is
   rewritten) and ignores system proxy variables.
 - **Caption model** (Prompt AI): the Describe fallback (the Auto-describe toggle it also
-  serves belongs to the Inpaint / Outpaint tab, hidden on Krea 2). `blip-large` (default, richer) · `blip-base` (lighter), local,
+  serves belongs to the Inpaint / Outpaint tab). `blip-large` (default, richer) · `blip-base` (lighter), local,
   downloaded on first use — or `ollama:<model>`, one of your Ollama vision models (listed
   once Ollama is detected): pick a small one, it runs right before the image model; BLIP
   takes over if Ollama fails. Set by `caption_model` in `config.txt` too.
@@ -577,21 +578,42 @@ fields (from 2 typed characters in the current comma-delimited token).
   `"tag_autocomplete": {"enabled": true, "max_results": 8, "sources": [<urls>]}` —
   `enabled=false` downloads nothing and injects no script (zero cost).
 
-## Inpaint / Outpaint — absent from Krea 2
+## Inpaint / Outpaint — the AnyPaint LoRA
 
-The tab is hidden on this fork. Brush (inpaint), Expand sides (outpaint) and
-Reframe-**Contain** all need a `Krea2InpaintPipeline`, which diffusers does not have for
-this family; the components are still built so the shared handlers keep working, but they
-are never shown. The CLI and the `czp` protocol refuse the same operations by name
-(`UnsupportedFeature`) instead of failing halfway.
+diffusers has no `Krea2InpaintPipeline`. The **Inpaint / Outpaint** tab runs on
+[yijunwang2/krea2-anypaint](https://huggingface.co/yijunwang2/krea2-anypaint), a rank-32
+LoRA that teaches Krea 2 to repaint a masked area. It is downloaded into `loras_dir` on
+first use (229 MB), applied hot for the call on top of your LoRA slots and swapped back
+out by the next render — no model reload. The weights are under the Krea 2 Community
+License; the repo's own `pipeline.py` is **not** executed (no `trust_remote_code`), its
+conditioning is rebuilt in `cz_krea2_anypaint.py` on the stock `Krea2Pipeline`.
 
-What still works here: **Reframe-Cover**, a centre crop to a ratio (pure geometry, no
-diffusion), and the **Force aspect ratio** radio in Settings, which offers **Off** and
-**Crop to fit** only.
+- **Brush (inpaint)**: paint the area, describe what goes there. Only a crop around the
+  painted area goes through the diffusion (the mask plus half its size of context, worked
+  between ~0.6 and ~1 MP), then it is put back into the untouched original with a
+  feathered join — the rest of the picture keeps its pixels, whatever its resolution.
+- **Expand sides (outpaint)** and **Reframe → Contain**: the source is placed in a larger
+  canvas and the new bands are painted. **Reframe → Cover** is still a plain centre crop.
+- **Force aspect ratio → Extend (outpaint)** (Settings) uses the same engine.
+- **Strength**: 1.0 paints from noise; lower values start from the existing pixels noised
+  to that level (they keep the shape of what was there). Steps and guidance follow the
+  model (Turbo: 8 steps, guidance 0).
+- The mask is **binary** (the LoRA was trained on hard masks): a soft brush edge is
+  thresholded. A 32 px band around the painted area is left free for the model to draw
+  the join.
+- An **edit LoRA** left in a slot sits out for the call (its conditioning uses the same
+  reference frame); style LoRAs stay active. Needs the **Euler** sampler.
+- **Harmonize** is an img2img pass, which Krea 2 does not have: the box is hidden.
 
-The three modes, the blurred-edge fill, the feathered seams, Auto-describe and Harmonize
-all work in crispz-studio, crispz-krea, crispz-qwen-edit and crispz-klein — this section
-is documented there.
+CLI: `--inpaint-mask`, `--expand`, `--reframe W:H --reframe-fit contain`,
+`--force-ratio-mode extend`. Protocol: op `inpaint`.
+
+How it works, for the curious: the canvas with the painted area flattened to its median
+colour is the *reference* (≤ 384 px). Its tokens go through the transformer alone, once,
+at flow time 0; the keys/values each block computes for them are then appended to every
+attention of every step (AI-Toolkit's `kv_cache`), and the same image grounds the prompt
+in Qwen3-VL. After each step the tokens outside the mask are put back from the source at
+the noise level the sampler has reached.
 
 ## Face Swap — post-process  *(Phase 3, optional)*
 
@@ -1095,15 +1117,16 @@ Turn it off or tune it in `config.txt`:
 > `Krea2Transformer2DModel`, quantized on the fly with torchao. Measured on an
 > RTX 5090: **1024×1024, 8 steps, 19.5 s, 22.8 GB VRAM**.
 >
-> Krea 2 is **text-to-image only**. diffusers exposes no `Krea2Img2ImgPipeline`
-> and no `Krea2InpaintPipeline`, so refine, upscale-refine, harmonize, inpaint,
-> outpaint and reframe(contain) have no engine. Those tabs and controls are
+> Krea 2 is **text-to-image only** in diffusers: no `Krea2Img2ImgPipeline`, so
+> refine, upscale-refine and harmonize have no engine. Those controls are
 > **hidden** in the UI (driven by `cz_pipeline.CAPABILITIES`), and the matching
 > functions raise `UnsupportedFeature` rather than failing obscurely. ESRGAN
-> upscaling still works — it never touches the diffusion model.
+> upscaling still works — it never touches the diffusion model. There is no
+> `Krea2InpaintPipeline` either, but inpaint / outpaint / reframe(contain) run
+> through the AnyPaint LoRA (see *Inpaint / Outpaint*).
 >
-> To refine or inpaint a Krea 2 image, pass it through **crispz-studio**
-> (Z-Image) or **crispz-krea** (FLUX), which do have those pipelines.
+> To refine a Krea 2 image, pass it through **crispz-studio**
+> (Z-Image) or **crispz-krea** (FLUX), which do have an img2img pipeline.
 
 ### Which files actually work
 
@@ -1572,9 +1595,9 @@ instance answers (night batch; `--local`/`--remote URL` force a route).
 Ops: `gen`, `upscale` (`input` + `factor`/`denoise`; **`factor` 1 = pure img2img
 variation, no ESRGAN stage**), `edit` (image + instruction, through the Krea 2 edit LoRAs
 of the Edit (references) tab - see below), `inpaint` (image + mask + local
-prompt: only the white area is redrawn). Krea 2 has neither an
-img2img nor an inpaint pipeline: `inpaint`, and `upscale` with `factor` 1, are
-refused with exit 3 (`caps.supports.inpaint` / `.img2img`), never faked.
+prompt: only the white area is redrawn, through the AnyPaint LoRA). Krea 2 has no
+img2img pipeline: `upscale` with `factor` 1 is
+refused with exit 3 (`caps.supports.img2img`), never faked.
 A broken `config.txt` (invalid JSON, e.g.
 single backslashes in a Windows path) is reported loudly at startup instead
 of silently falling back to the sample.

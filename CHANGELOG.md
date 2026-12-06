@@ -4,6 +4,31 @@ All notable changes to crispz-krea2. One versioned entry per feature.
 The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browser tab title.
 
 
+## Unreleased — Inpaint / Outpaint / Reframe on Krea 2 (AnyPaint LoRA)
+
+diffusers has no `Krea2InpaintPipeline`, so the Inpaint / Outpaint tab was hidden.
+[yijunwang2/krea2-anypaint](https://huggingface.co/yijunwang2/krea2-anypaint) is a
+rank-32 LoRA that repaints a masked area, given a conditioning the sampler has to build.
+`cz_krea2_anypaint.py` builds it on the stock pipeline (the repo's `pipeline.py` is not
+executed): the masked canvas as a ≤ 384 px reference whose per-block keys/values are
+computed once at t = 0 and appended to every attention (`kv_cache`), the same image
+grounding the prompt in Qwen3-VL behind a "Picture 1:" label, and the kept tokens put
+back from the source after each step.
+
+- The **Inpaint / Outpaint** tab is back: Brush, Expand sides, Reframe-Contain. Also
+  `--inpaint-mask`, `--expand`, `--reframe --reframe-fit contain`, the **Extend
+  (outpaint)** force-ratio mode and the protocol op `inpaint`
+  (`caps.supports.inpaint` is now true).
+- The LoRA (229 MB, Krea 2 Community License) is fetched on first use, applied hot for
+  the call on top of the user's slots, and swapped back out by the next render. Edit
+  LoRAs sit out for the call.
+- Brush works on a crop around the mask (context = half the mask's size, 96 px at
+  least), enlarged to ~0.6 MP when small, and pastes it back with a feathered join.
+- **Harmonize** (an img2img pass) stays hidden: Krea 2 still has no img2img.
+
+Tests in `tests/test_anypaint.py` (a tiny random `Krea2Transformer2DModel`, no GPU).
+
+
 ## Unreleased — Krea 2 Turbo renders in 3 steps (step-distill LoRA)
 
 [lvladikov/Krea2-Turbo-Distill-3step-LoRA](https://huggingface.co/lvladikov/Krea2-Turbo-Distill-3step-LoRA)

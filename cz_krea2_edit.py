@@ -117,7 +117,7 @@ def _cap_longest_side(img, grounding_px):
 
 
 def grounded_embeds(pipe, prompt, images, grounding_px=768, system_prompt="",
-                    select_layers=None):
+                    select_layers=None, picture_labels=False):
     """The SEMANTIC half: the instruction encoded together with the source image(s).
 
     Returns `(hidden_states, None)`: states shaped `(1, seq, num_text_layers, dim)` like the
@@ -125,6 +125,10 @@ def grounded_embeds(pipe, prompt, images, grounding_px=768, system_prompt="",
 
     For CFG the negative must be grounded TOO (empty prompt, same images): that is the
     unconditional the LoRAs were trained against. generate_edit() does it for you.
+
+    picture_labels: each vision block is announced by "Picture N: ", the template of the
+    LoRAs trained with Ostris' AI-Toolkit (cz_krea2_anypaint). The edit LoRAs of this module
+    were trained WITHOUT it: the template is part of what a LoRA learned, never a detail.
     """
     proc = _get_processor(pipe)
     device = pipe._execution_device
@@ -133,7 +137,11 @@ def grounded_embeds(pipe, prompt, images, grounding_px=768, system_prompt="",
 
     prefix = _system_prefix(system_prompt)
     imgs = [_cap_longest_side(im, grounding_px) for im in images]
-    text = prefix + VISION_BLOCK * len(imgs) + (prompt or "") + SUFFIX
+    if picture_labels:
+        vision = "".join(f"Picture {i + 1}: {VISION_BLOCK}" for i in range(len(imgs)))
+    else:
+        vision = VISION_BLOCK * len(imgs)
+    text = prefix + vision + (prompt or "") + SUFFIX
 
     inputs = proc(text=[text], images=imgs or None, padding=True, return_tensors="pt").to(device)
     # position_ids is deliberately NOT passed: Qwen3VLModel computes multimodal mRoPE
@@ -471,6 +479,11 @@ def generate_edit(pipe, images, prompt, width, height, steps, generator,
     pipe._current_timestep = None
 
     # --- 7. decode ------------------------------------------------------------------
+    return _decode(pipe, latents, height, width)
+
+
+def _decode(pipe, latents, height, width):
+    """Packed target tokens -> a PIL image (the inverse of _vae_encode + _pack)."""
     lat = pipe._unpack_latents(latents, height, width).to(pipe.vae.dtype)
     mean = torch.tensor(pipe.vae.config.latents_mean, device=lat.device, dtype=lat.dtype).view(
         1, pipe.vae.config.z_dim, 1, 1, 1)
