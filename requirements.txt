@@ -18,7 +18,7 @@ git+https://github.com/huggingface/diffusers@ed58810cb940e4e38e3d730b4b9c75d4db3
 # in ResolutionImpossible on a clean machine and on the CI runner, for everyone.
 # Measured on the dev venv that actually runs Krea 2: transformers 5.14, hf-hub 1.24.
 # Keep >=5: an older transformers pulls hf-hub <1.0 and the conflict comes straight back.
-transformers>=5.0,<6
+transformers>=5.25.0,<6
 accelerate
 sentencepiece
 spandrel
