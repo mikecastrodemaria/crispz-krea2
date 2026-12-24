@@ -25,6 +25,8 @@ jobs:
         run: python tools/check_config_keys.py
       - name: requirements-lock covers every declared dependency
         run: python tools/check_lock.py
+      - name: the Generate positional contract holds (_gen_inputs / _Q_IDX / Edit)
+        run: python tools/check_gen_inputs.py
 
   # Stage 2: the real suite. CPU torch (no GPU on the runners), diffusers pinned as it
   # is locally. The tests that need a GPU skip themselves.

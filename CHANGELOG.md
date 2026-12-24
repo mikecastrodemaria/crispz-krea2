@@ -50,7 +50,11 @@ snapshot with the same two positions forced, and `_ui_queue_run` replays it as i
 
 Tests in `tests/test_queue_edit.py` (8 cases, no GPU, no render): the first pins the forced
 positions to `_Q_IDX`, so a component inserted into `_gen_inputs` fails there instead of
-producing a wrong render.
+producing a wrong render. `tools/check_gen_inputs.py` generalises that guard to the
+whole positional contract (`_gen_inputs` against `_ui_generate`'s arity, every `_Q_IDX`
+entry, `_Q_HISTORY_IDX`, the Edit positions) and runs in the fast CI stage, with no torch:
+insert a component without its parameter and every value after it is silently passed to the
+wrong one.
 
 
 ## Unreleased — Inpaint / Outpaint / Reframe on Krea 2 (AnyPaint LoRA)
