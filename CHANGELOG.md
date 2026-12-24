@@ -29,6 +29,31 @@ The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browse
   their native click (select into the preview).
 
 
+## Unreleased: the Asset Browser's viewer zooms to 1:1
+
+The grid cells have always carried a `zoom-in` cursor, and the viewer behind them only
+ever showed the image scaled to fit (`max-height:96vh; object-fit:contain`). On a
+2000x2000 render the cursor promised a zoom that never came: the same gap the render
+gallery's lightbox closed, left open one tab away.
+
+- Clicking the image in the viewer toggles **fit <-> 1:1**, and the box scrolls. The
+  clicked point is kept in view, so zooming into a face lands on the face.
+- **Escape** deflates the zoom first and closes on the second press. The arrows and
+  `open()` reset it, so navigating never lands zoomed on the next image.
+- The zoomed image is centred with `margin:auto` and the flex centring is dropped: a
+  flex-centred child that overflows puts its own top and left out of reach of the
+  scrollbars.
+- The click stops propagating, or the viewer's backdrop handler would close it instead of
+  zooming.
+
+`index.html` is rewritten on every opening of the Asset Browser, so reopening it is enough
+to pick this up.
+
+Tests in `tests/test_asset_browser_zoom.py` (6 cases, no browser, no dependency:
+`cz_assets` imports nothing, so the SPA's own source is read as a string). Each case
+stands for one of the traps above.
+
+
 ## Unreleased: the Edit (references) run can be stacked in the job queue
 
 `_ui_edit_generate` is `_ui_generate` with use_input and input_mode forced by POSITION in

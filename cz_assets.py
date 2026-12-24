@@ -50,7 +50,14 @@ body.blur .cell img{filter:blur(14px)}body.blur .cell:hover img{filter:none}
 #lb{position:fixed;inset:0;background:#000d;z-index:10;display:none;grid-template-columns:1fr 340px}
 #lb.open{display:grid}
 #lbimg{display:flex;align-items:center;justify-content:center;padding:16px;min-width:0}
-#lbimg img{max-width:100%;max-height:96vh;object-fit:contain}
+#lbimg img{max-width:100%;max-height:96vh;object-fit:contain;cursor:zoom-in}
+/* Click-to-zoom, same deal as the render lightbox: the cells promise a zoom with their
+   zoom-in cursor, and a fit-to-screen viewer never delivers it on a 2000x2000 render.
+   .zoom = 1:1 and scrollable. The image is centred with margin:auto and the flex
+   centring is DROPPED, because a flex-centred child that overflows puts its own top and
+   left out of reach of the scrollbars. */
+#lbimg.zoom{overflow:auto;padding:0;align-items:initial;justify-content:initial;cursor:zoom-out}
+#lbimg.zoom img{max-width:none;max-height:none;object-fit:none;margin:auto;cursor:zoom-out}
 #side{background:var(--panel);border-left:1px solid var(--line);padding:16px;overflow:auto;font-size:13px}
 #side h3{margin:.2em 0 .4em;font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
 #side .v{margin:0 0 10px;word-break:break-word;white-space:pre-wrap}
@@ -160,6 +167,7 @@ if(s&&!hay(e).includes(s))return false;return true;});render();}
 function open(i){cur=i;const e=VIEW[i];const isOut=curSource==='outputs';
 const imgUrl=e.img||(isOut?e.file:'');
 if(imgUrl){big.style.display='';big.src=encodeURI(imgUrl);}else{big.style.display='none';}
+big.parentNode.classList.remove('zoom');
 let h='';
 if(e.name&&e.name!==e.file)h+='<h3>Name</h3><div class="v">'+esc(e.name)+'</div>';
 h+='<h3>'+(isOut?'Prompt':'Trigger words')+'</h3><div class="v">'+esc(e.prompt||'(none)')+'</div>';
@@ -300,11 +308,18 @@ document.getElementById('close').onclick=close;
 document.getElementById('prev').onclick=()=>open((cur-1+VIEW.length)%VIEW.length);
 document.getElementById('next').onclick=()=>open((cur+1)%VIEW.length);
 lb.onclick=ev=>{if(ev.target===lb||ev.target===big.parentNode)close();};
+big.onclick=function(ev){ev.stopPropagation();
+const box=big.parentNode,r=big.getBoundingClientRect();
+const fx=(ev.clientX-r.left)/Math.max(1,r.width),fy=(ev.clientY-r.top)/Math.max(1,r.height);
+if(box.classList.toggle('zoom')){box.scrollLeft=fx*big.clientWidth-box.clientWidth/2;
+box.scrollTop=fy*big.clientHeight-box.clientHeight/2;}};
 document.addEventListener('keydown',ev=>{
 if(exlb.classList.contains('open')){if(ev.key==='Escape')exClose();
 if(ev.key==='ArrowLeft')exNav(-1);if(ev.key==='ArrowRight')exNav(1);return;}
 if(!lb.classList.contains('open'))return;
-if(ev.key==='Escape')close();if(ev.key==='ArrowLeft')document.getElementById('prev').click();
+if(ev.key==='Escape'){if(big.parentNode.classList.contains('zoom')){
+big.parentNode.classList.remove('zoom');return;}close();}
+if(ev.key==='ArrowLeft')document.getElementById('prev').click();
 if(ev.key==='ArrowRight')document.getElementById('next').click();});
 q.oninput=function(){var had=_searching;_searching=!!q.value.trim();
 if(curSource==='outputs'&&_searching&&!_allLoaded){_ensureAll().then(filter);return;}
