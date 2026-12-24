@@ -1101,14 +1101,23 @@ def _ui_edit_lora_prompt(label, current):
     return gr.update(value=s["prompt"])
 
 
+def _force_edit_mode(vals):
+    """use_input=True + input_mode=REF_MODE (positions 4 and 6 of _gen_inputs), on a COPY.
+
+    The single place that knows those two positions: the 'Edit' button runs it on the live
+    values, '+ Queue (edit)' runs it on the snapshot. Inlining them twice is how a queued
+    edit silently becomes a txt2img -- a plausible image and no error at all (the failure
+    tests/test_queue_edit.py exists to catch)."""
+    vals = list(vals)
+    vals[4] = True
+    vals[6] = REF_MODE
+    return vals
+
+
 def _ui_edit_generate(*args, progress=gr.Progress(track_tqdm=True)):
-    """The 'Edit' button of the Edit (references) tab: the same run as Generate, but forces
-    use_input=True and input_mode=REF_MODE (positions 4 and 6 of _ui_generate)
-    -> no need to tick Input Image nor to change the mode above."""
-    args = list(args)
-    args[4] = True
-    args[6] = REF_MODE
-    return _ui_generate(*args, progress=progress)
+    """The 'Edit' button of the Edit (references) tab: the same run as Generate with the
+    mode forced -> no need to tick Input Image nor to change the mode above."""
+    return _ui_generate(*_force_edit_mode(args), progress=progress)
 
 
 def _ui_set_edit_size(on):
@@ -2502,7 +2511,7 @@ JOB_QUEUE_ENABLED = bool(_JQ_CFG.get("enabled", True))
 
 # Indices inside _gen_inputs (to be kept in sync with the list in build_ui).
 _Q_HISTORY_IDX = 34   # the session history is injected LIVE at run time, not taken from the snapshot
-_Q_IDX = {"prompt": 0, "use_input": 4, "width": 13, "height": 14,
+_Q_IDX = {"prompt": 0, "use_input": 4, "input_mode": 6, "width": 13, "height": 14,
           "gen_steps": 15, "image_number": 16, "seed": 17}
 
 
@@ -2548,7 +2557,11 @@ def _q_label(vals, ms):
     is read left to right, and what tells two jobs apart is almost always the prompt, not
     the mode. The rest keeps the same fields in the same words, so a label stays greppable.
     """
-    mode = "img2img" if vals[_Q_IDX["use_input"]] else "txt2img"
+    # An edit (the Edit (references) tab) is an img2img whose mode is REF_MODE. Reading
+    # "img2img" on a queued edit is how you lose it in a list of twenty jobs.
+    mode = ("txt2img" if not vals[_Q_IDX["use_input"]]
+            else "edit" if vals[_Q_IDX["input_mode"]] == REF_MODE
+            else "img2img")
     model = os.path.basename(str(ms.get("transformer") or ms.get("base_repo") or "?"))
     n = max(1, int(vals[_Q_IDX["image_number"]] or 1))
     seed = int(vals[_Q_IDX["seed"]] if vals[_Q_IDX["seed"]] is not None else -1)
@@ -2758,6 +2771,17 @@ def _ui_queue_add(*args):
     _log(f"job added ({len(items)} queued): {job['label']}", mod="queue")
     _q_persist(items)
     return (items, *_q_render(items, len(items) - 1))
+
+
+def _ui_queue_add_edit(*args):
+    """'+ Queue (edit)' of the Edit (references) tab.
+
+    The same snapshot as '+ Queue', with the mode forced exactly as the Edit button forces
+    it. No job kind is needed: an edit IS a Generate run whose input_mode is REF_MODE, so
+    _ui_queue_run replays it as it stands and queue.json keeps its format (a queue saved
+    before this button still loads)."""
+    *vals, items = args
+    return _ui_queue_add(*_force_edit_mode(vals), items)
 
 
 def _ui_queue_move(items, sel, delta):
@@ -4282,6 +4306,12 @@ def build_ui():
                             omni_edit_btn = gr.Button("Edit (Ref 1 + prompt -> image)",
                                                       variant="primary", visible=HAS_EDIT,
                                                       elem_classes="cz-omni-edit-btn")
+                            # Stacks the edit instead of running it now. Created only when
+                            # the queue is on (the zero-cost contract of job_queue).
+                            if JOB_QUEUE_ENABLED:
+                                omni_queue_btn = gr.Button(
+                                    "+ Queue (edit)", size="sm", visible=HAS_EDIT,
+                                    elem_classes="cz-omni-edit-btn")
 
                         with gr.Tab("Face Swap"):
                             gr.Markdown("*Post-process: replace the face in the result with this "
@@ -5024,6 +5054,8 @@ def build_ui():
         if JOB_QUEUE_ENABLED:
             _q_panel = [queue_state, queue_sel, queue_md, queue_add_btn]
             queue_add_btn.click(_ui_queue_add, [*_gen_inputs, queue_state], _q_panel)
+            # The Edit (references) tab: the same snapshot, the mode forced.
+            omni_queue_btn.click(_ui_queue_add_edit, [*_gen_inputs, queue_state], _q_panel)
             queue_up_btn.click(lambda it, s: _ui_queue_move(it, s, -1),
                                [queue_state, queue_sel], _q_panel)
             queue_down_btn.click(lambda it, s: _ui_queue_move(it, s, +1),

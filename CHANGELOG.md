@@ -29,6 +29,30 @@ The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browse
   their native click (select into the preview).
 
 
+## Unreleased: the Edit (references) run can be stacked in the job queue
+
+`_ui_edit_generate` is `_ui_generate` with use_input and input_mode forced by POSITION in
+`_gen_inputs`, so an edit is not a job kind of its own: `+ Queue (edit)` freezes the same
+snapshot with the same two positions forced, and `_ui_queue_run` replays it as it stands.
+`queue.json` keeps its format, a queue saved before this still loads.
+
+- **`+ Queue (edit)`** sits under Edit in the **Edit (references)** tab. Created only when
+  `job_queue.enabled` is on (the zero-cost contract of the feature).
+- Both paths force the mode through one helper, `_force_edit_mode`. The two positions used
+  to be inlined twice: a queued edit that lost them runs as a txt2img, which is a plausible
+  image, no exception, nothing in the log.
+- The queue label reads `edit` instead of `img2img` (`_Q_IDX` gains `input_mode`).
+- The references already survived a restart and still do: `_q_json_ready` walks the
+  snapshot and writes Ref 1-4 to `cache/queue_assets`.
+- The model state already carried `edit_loras`, `edit_ref_position` and
+  `edit_size_from_settings`, so three edits with three presets queue together, each
+  restoring its own.
+
+Tests in `tests/test_queue_edit.py` (8 cases, no GPU, no render): the first pins the forced
+positions to `_Q_IDX`, so a component inserted into `_gen_inputs` fails there instead of
+producing a wrong render.
+
+
 ## Unreleased — Inpaint / Outpaint / Reframe on Krea 2 (AnyPaint LoRA)
 
 diffusers has no `Krea2InpaintPipeline`, so the Inpaint / Outpaint tab was hidden.
