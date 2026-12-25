@@ -1,0 +1,43 @@
+# Dependabot: security updates only (no weekly version-update PRs), and never a bump
+# that breaks the pinned stack. Adapted from crispz-zimage's, with ONE rule inverted:
+# the two forks have opposite transformers constraints (see below).
+#
+# Without this file the three PRs of December 2026 were opened on bumps this fork
+# cannot take: gradio 6 (API break), rembg 2.0.82 (needs Python 3.11, the CI and
+# install.bat are on 3.10).
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # 0 = version updates off, security updates still open PRs.
+    open-pull-requests-limit: 0
+    ignore:
+      # INVERTED vs crispz-zimage. There, the pinned diffusers commit needs
+      # transformers<5. Here the pinned commit is the one that carries Krea2Pipeline and
+      # it requires huggingface-hub>=1.23, which only transformers 5.x allows:
+      # requirements.txt says `transformers>=5.0,<6`. So 5.x bumps are welcome and only
+      # the next major is held back.
+      - dependency-name: "transformers"
+        versions: [">=6"]
+      # The torch stack is pinned to the cu128 wheels.
+      - dependency-name: "torch"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "torchvision"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "torchaudio"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # Gradio 6 and Pillow 13 are API breaks, to be migrated by hand. requirements.txt
+      # holds gradio at <6 on purpose: the whole UI is built on its 5.x component tree.
+      - dependency-name: "gradio"
+        versions: [">=6"]
+      - dependency-name: "pillow"
+        versions: [">=13"]
+      # rembg > 2.0.57 requires Python 3.11; ci.yml and install.bat target 3.10.
+      - dependency-name: "rembg"
+        versions: [">2.0.57"]
+      # huggingface-hub is tied to the pinned diffusers commit (>=1.23) and to
+      # transformers 5.x: a major would break the pair, not just one of them.
+      - dependency-name: "huggingface-hub"
+        update-types: ["version-update:semver-major"]

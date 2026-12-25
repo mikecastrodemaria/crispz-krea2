@@ -55,6 +55,9 @@ faceswap/
 #     is versioned; the rest stays local. ---
 wildcards/*.txt
 !wildcards/example.txt
+# ... and the dated backups the Styles tab writes beside them: the rule above does
+# not descend into subfolders, so they showed up as untracked.
+wildcards/_backup-*/
 
 # --- Local presets (they reference your models). Only the example is versioned. ---
 presets/*.json
