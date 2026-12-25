@@ -29,6 +29,34 @@ The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browse
   their native click (select into the preview).
 
 
+## Unreleased: the Input mode follows the tab that is open (ported from crispz-moss)
+
+The radio sat in the left column and silently decided what the main **Generate** button
+did, duplicating the tabs right under it: being in the **Edit (references)** tab and
+having to tell a radio that you mean an edit is asking the same question twice.
+crispz-moss settled this on 23/12/2026 (`fcc0c5f`, also in flux3, ideogram, klein and
+qwen-edit); this fork had kept the old radio.
+
+- `input_tabs.select` -> `_ui_input_tab_mode`: the **Edit (references)** tab open means an
+  edit run, any other tab means Upscale / img2img. One handler on the tab group, not one
+  per tab.
+- The radio is `visible=False`, **not** removed: `_ui_generate` routes on it, the job
+  queue snapshots it (`_Q_IDX["input_mode"]`) and the X/Y/Z grids tell an edit cell apart
+  by it.
+- `IMG2IMG_MODE` joins `REF_MODE` as a named constant, same name as in the other forks.
+- This also closes a real hole in **Vision Mix**. It blends its own references into ONE
+  prompt and then runs a Generate over the same `_gen_inputs`, and its tab only exists
+  while Input Image is ticked. The mode left on the edit value after an edit turned
+  *Vision Mix & Generate* into an edit of Ref 1 instead of a generation from the prompt it
+  had just written, and with Ref 1 empty it raised "add at least one reference image" from
+  a tab that carries its own references. Opening the tab now sets the mode.
+- `tools/check_gen_inputs.py` walks **every** `_force_*_mode` helper, not just the Edit
+  one, and fails on any that writes a position which is neither `use_input` nor
+  `input_mode`.
+
+Tests in `tests/test_input_mode.py` (6 cases, no GPU). One of them pins the two paths
+together: the value the Edit button forces and the value the tab returns must be the same.
+
 ## Unreleased: the Asset Browser's viewer zooms to 1:1
 
 The grid cells have always carried a `zoom-in` cursor, and the viewer behind them only

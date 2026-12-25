@@ -93,27 +93,45 @@ def main():
                           "-- the runner would overwrite that component instead"
                           % (pos, pos, comps[pos]))
 
-    # 4. The Edit (references) tab, where it exists: it forces the mode by position.
-    m = re.search(r"def _force_edit_mode\(.*?\n(?=\n\ndef |\n\n@)", src, re.S)
-    if not m:
-        notes.append("no _force_edit_mode in this fork: Edit (references) positions not checked")
+    # 4. Every `_force_<x>_mode` helper. A tab that overrides the Input mode radio for its
+    # own button does it by position, and there is more than one of them now (the Edit
+    # tab forces the edit mode, Vision Mix forces it back off). They all have to write
+    # `use_input` or `input_mode` and nothing else: a stray index silently rewrites a
+    # setting the user chose.
+    found = re.finditer(r"def (_force_\w*_?mode)\((.*?)\n(?=\n\ndef |\n\n@|\n\n#)",
+                        src, re.S)
+    seen = []
+    for m in found:
+        name, body = m.group(1), m.group(0)
+        seen.append(name)
+        forced = {int(i): v for i, v in re.findall(r"vals\[(\d+)\] = (\S+)", body)}
+        if not forced:
+            errors.append("%s() forces nothing: it no longer sets the mode" % name)
+        for pos, val in forced.items():
+            if pos >= len(comps):
+                errors.append("%s() writes position %d, past the end of _gen_inputs (%d)"
+                              % (name, pos, len(comps)))
+            elif comps[pos] not in ("use_input", "input_mode"):
+                errors.append("%s() writes position %d, which is `%s`, not the mode"
+                              % (name, pos, comps[pos]))
+    if not seen:
+        notes.append("no _force_*_mode helper in this fork: the mode overrides are not checked")
     else:
+        notes.append("mode overrides checked: " + ", ".join(sorted(seen)))
+
+    # 4b. The Edit tab's own override, against the index map: it is the one a queued edit
+    # depends on.
+    m = re.search(r"def _force_edit_mode\(.*?\n(?=\n\ndef |\n\n@|\n\n#)", src, re.S)
+    q = re.search(r"_Q_IDX = \{(.*?)\}", src, re.S)
+    if m and q:
         forced = {int(i): v for i, v in re.findall(r"vals\[(\d+)\] = (\S+)", m.group(0))}
-        expected = {}
-        q = re.search(r"_Q_IDX = \{(.*?)\}", src, re.S)
-        if q:
-            idx = {k: int(v) for k, v in re.findall(r'"(\w+)":\s*(\d+)', q.group(1))}
-            for key, want in (("use_input", "True"), ("input_mode", "REF_MODE")):
-                if key in idx:
-                    expected[idx[key]] = want
+        idx = {k: int(v) for k, v in re.findall(r'"(\w+)":\s*(\d+)', q.group(1))}
+        expected = {idx[k]: w for k, w in (("use_input", "True"), ("input_mode", "REF_MODE"))
+                    if k in idx}
         if expected and forced != expected:
             errors.append("_force_edit_mode writes %s; _Q_IDX says use_input / input_mode "
                           "sit at %s -- a queued edit would run as a plain generate"
                           % (sorted(forced.items()), sorted(expected.items())))
-        for pos in forced:
-            if pos < len(comps) and comps[pos] not in ("use_input", "input_mode"):
-                errors.append("_force_edit_mode writes position %d, which is `%s`"
-                              % (pos, comps[pos]))
 
     for n in notes:
         print("note: " + n)

@@ -402,6 +402,7 @@ HAS_EDIT = bool(_CAP.get("edit", False))
 EDIT_MODE = "Edit (references)"
 REF_MODE = EDIT_MODE if HAS_EDIT else "Reference (Omni)"
 REF_TAG = "edit" if HAS_EDIT else "omni"
+IMG2IMG_MODE = "Upscale / img2img"     # the tab AND the (hidden) input mode share the name
 REF_LABEL = "Edit" if HAS_EDIT else "Omni"
 
 # Mutable state read live from cz_pipeline.* / cz_face.* (LORAS, FACESWAP_RESTORE,
@@ -1112,6 +1113,13 @@ def _force_edit_mode(vals):
     vals[4] = True
     vals[6] = REF_MODE
     return vals
+
+
+def _ui_input_tab_mode(evt: gr.SelectData):
+    """The Input Image tabs -> the hidden input mode: the Edit (references) tab open means
+    an edit run for Generate, any other tab means Upscale / img2img (23/12/2026, the
+    visible radio that duplicated the tabs is gone; ported from crispz-moss)."""
+    return REF_MODE if getattr(evt, "value", None) == REF_MODE else IMG2IMG_MODE
 
 
 def _ui_edit_generate(*args, progress=gr.Progress(track_tqdm=True)):
@@ -4038,14 +4046,19 @@ def build_ui():
                     advanced_cb = gr.Checkbox(value=False, label="Advanced", min_width=160)
 
                 with gr.Group(visible=False) as input_group:
+                    # The "Input mode" radio is HIDDEN since 23/12/2026 (Mike): it only
+                    # routed Generate, and it duplicated the tabs below (the Edit tab has
+                    # its own buttons). The mode follows the tab that is open
+                    # (input_tabs.select below): the Edit (references) tab open = an edit
+                    # run, any other tab = Upscale / img2img on the image of that tab. The
+                    # component stays, hidden, because _ui_generate, the queue and the XYZ
+                    # grids read it (_Q_IDX["input_mode"]: an edit job is told apart by it).
                     input_mode = gr.Radio(
-                        ["Upscale / img2img"] + ([REF_MODE] if omni_on else []),
-                        value="Upscale / img2img", label="Input mode", visible=omni_on,
-                        info=(f"{EDIT_MODE} = edit Ref 1 from an instruction prompt "
-                              "(the Edit tab below has its own button)." if HAS_EDIT else
-                              "Reference (Omni) = compose from several reference images + prompt."))
-                    with gr.Tabs():
-                        with gr.Tab("Upscale (ESRGAN)" if not HAS_IMG2IMG else "Upscale or img2img"):
+                        [IMG2IMG_MODE] + ([REF_MODE] if omni_on else []),
+                        value=IMG2IMG_MODE, label="Input mode", visible=False)
+                    with gr.Tabs() as input_tabs:
+                        with gr.Tab("Upscale (ESRGAN)" if not HAS_IMG2IMG
+                                    else "Upscale or img2img"):
                             # Krea 2: no img2img -> only the ESRGAN is left. The refine
                             # controls are KEPT (the handlers read them) but hidden, and
                             # forced to a no-op: refine unticked, denoise at 0.
@@ -5049,6 +5062,7 @@ def build_ui():
         _gen_outputs = [out, report, history, history_gallery]
         btn.click(_ui_generate, inputs=_gen_inputs, outputs=_gen_outputs)
         omni_edit_btn.click(_ui_edit_generate, inputs=_gen_inputs, outputs=_gen_outputs)
+        input_tabs.select(_ui_input_tab_mode, None, [input_mode])
         omni_size_cb.change(_ui_set_edit_size, [omni_size_cb], None)
         edit_pos_radio.change(_ui_set_edit_ref_position, [edit_pos_radio], None)
         if JOB_QUEUE_ENABLED:
