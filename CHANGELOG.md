@@ -3,6 +3,16 @@
 All notable changes to crispz-krea2. One versioned entry per feature.
 The app version lives in `cz_core.py` (`APP_VERSION`) and is shown in the browser tab title.
 
+## Unreleased — Asset Browser: a direct link, a live index
+
+- **Opening the Asset Browser is a plain static link** (the Fooocus2026 behavior). With
+  `asset_browser.enabled`, the per-image hook keeps the day manifests and `days.json`
+  current, so the link rendered at boot opens the SPA with no server round-trip — and
+  opening no longer launches a full rescan of the output folder. The full reindex now
+  runs only when the index is missing (a one-off backfill on the first boot after
+  enabling, in the background) or when the hook is off; "Rebuild ALL thumbnails
+  (force)" still forces it.
+
 ## Unreleased — torch 2.10 (cu128) in the lock
 
 - **`requirements-lock.txt` moves to torch 2.10.0, torchvision 0.25.0 and torchaudio 2.10.0**,
